@@ -65,12 +65,18 @@ const key = async (page, ...keys) => {
     await page.waitForTimeout(120);
   }
 };
+/** One press of the pad. It lasts one frame, not a time: a direction held by a slow machine repeats. */
 const press = async (page, ...buttons) => {
-  const set = (value) => page.evaluate(([b, v]) => b.forEach((i) => { pad.buttons[i] = { pressed: v, value: +v }; }), [buttons, value]);
-  await set(true);
-  await page.waitForTimeout(120);
-  await set(false);
-  await page.waitForTimeout(180);
+  await page.evaluate(async (indexes) => {
+    const set = (pressed) => indexes.forEach((i) => { pad.buttons[i] = { pressed, value: +pressed }; });
+    // after everything that reads the pad in that frame
+    const frame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+    set(true);
+    await frame();
+    set(false);
+    await frame();
+  }, buttons);
+  await page.waitForTimeout(150);
 };
 const A = 0, B = 1, Y = 3, SELECT = 8, START = 9, UP = 12, DOWN = 13, RIGHT = 15;
 
