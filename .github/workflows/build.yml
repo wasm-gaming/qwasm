@@ -1,0 +1,66 @@
+name: Build
+
+# Builds the engine, tests the whole package on it and, on main, deploys the demo to Pages.
+# release.yml builds again from the bumped version and publishes.
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    container:
+      image: emscripten/emsdk:6.0.2   # pinned, same as scripts/build-docker.sh
+    steps:
+      - uses: actions/checkout@v4
+      - run: make build-wasm-ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-dist
+          path: dist/qwasm/qwasm.*
+          if-no-files-found: error
+
+  test:
+    needs: wasm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/browser-tests
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  pages:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - uses: actions/configure-pages@v5
+        with: { enablement: true }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+      - id: deploy
+        uses: actions/deploy-pages@v4

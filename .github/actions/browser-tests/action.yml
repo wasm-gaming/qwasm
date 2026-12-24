@@ -1,0 +1,26 @@
+name: Build the package and test it
+description: >
+  SDK, app and demo around the engine the `wasm` job built, and every test on them, in Chromium with
+  LibreQuake. Leaves the tested package in dist/.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+        cache: npm
+        registry-url: https://registry.npmjs.org
+    - uses: actions/download-artifact@v4
+      with: { name: wasm-dist, path: dist/qwasm }
+    - uses: actions/cache@v4
+      with:
+        path: .tmp/librequake
+        key: librequake-${{ hashFiles('scripts/fetch-librequake.sh') }}
+    - shell: bash
+      run: |
+        npm ci
+        scripts/fetch-librequake.sh
+        npm install -g playwright@1.63.0
+        playwright install --with-deps chromium-headless-shell
+    - shell: bash
+      run: NODE_PATH=$(npm root -g) make demo test

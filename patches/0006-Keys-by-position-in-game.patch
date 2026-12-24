@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wasm-gaming <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:39:59 +0000
+Subject: [PATCH] Keys by position in game
+
+---
+ WinQuake/vid_sdl.c | 48 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 48 insertions(+)
+
+diff --git a/WinQuake/vid_sdl.c b/WinQuake/vid_sdl.c
+index ff02c1c..2967c9b 100644
+--- a/WinQuake/vid_sdl.c
++++ b/WinQuake/vid_sdl.c
+@@ -577,6 +577,45 @@ static float mouse_scale(void)
+ }
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++extern int bind_grab;		// menu.c: the next key pressed is being bound
++
++/*
++================
++key_by_position
++
++What a key types depends on the keyboard's layout, where it is does not: in game, and when
++binding, the letters, digits and signs are those a US keyboard has in that place. Text is
++still typed as it is. The key left of 1 opens the console in every layout.
++================
++*/
++static int key_by_position(int scancode, int sym)
++{
++    if (scancode == SDL_SCANCODE_GRAVE) return '`';
++    if (key_dest != key_game && !bind_grab) return sym;
++    if (scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z)
++        return 'a' + scancode - SDL_SCANCODE_A;
++    if (scancode >= SDL_SCANCODE_1 && scancode <= SDL_SCANCODE_9)
++        return '1' + scancode - SDL_SCANCODE_1;
++    switch (scancode)
++    {
++        case SDL_SCANCODE_0: return '0';
++        case SDL_SCANCODE_MINUS: return '-';
++        case SDL_SCANCODE_EQUALS: return '=';
++        case SDL_SCANCODE_LEFTBRACKET: return '[';
++        case SDL_SCANCODE_RIGHTBRACKET: return ']';
++        case SDL_SCANCODE_BACKSLASH:
++        case SDL_SCANCODE_NONUSBACKSLASH: return '\\';
++        case SDL_SCANCODE_SEMICOLON: return ';';
++        case SDL_SCANCODE_APOSTROPHE: return '\'';
++        case SDL_SCANCODE_COMMA: return ',';
++        case SDL_SCANCODE_PERIOD: return '.';
++        case SDL_SCANCODE_SLASH: return '/';
++        default: return sym;
++    }
++}
++#endif
++
+ /*
+ ================
+ Sys_SendKeyEvents
+@@ -683,6 +722,15 @@ void Sys_SendKeyEvents(void)
+                 // If we're not directly handled and still above 255
+                 // just force it to 0
+                 if(sym > 255) sym = 0;
++#ifdef __EMSCRIPTEN__
++                {   // a key is released as what it was pressed as
++                    static unsigned char pressed_as[SDL_NUM_SCANCODES];
++                    int scancode = event.key.keysym.scancode;
++                    if (state && !event.key.repeat)
++                        pressed_as[scancode] = key_by_position(scancode, sym);
++                    sym = pressed_as[scancode];
++                }
++#endif
+                 Key_Event(sym, state);
+                 break;
+ 

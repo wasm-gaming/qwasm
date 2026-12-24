@@ -1,0 +1,113 @@
+/* Quake's app: start screen, saved games and pause menu.
+   engine-specs `--wg-*` tokens when the host sets them; same values as fallbacks. */
+
+.qw-app {
+  --ring: var(--wg-focus-ring, 0 0 0 3px #fff);
+  --line: var(--wg-line, rgb(255 255 255 / 0.12));
+  --text: var(--wg-text, #f4f6fb);
+  --muted: var(--wg-muted, #a3a9b8);
+  --danger: var(--wg-danger, #f87171);
+  --ui: var(--wg-font-ui, 'Inter Variable', 'Inter', system-ui, sans-serif);
+  --display: var(--wg-font-display, 'Unbounded Variable', 'Unbounded', system-ui, sans-serif);
+  --ease: var(--wg-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  position: absolute; inset: 0; overflow: hidden; background: #000; color: var(--text);
+  font: 500 1rem/1.4 var(--ui); user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.qw-app * { box-sizing: border-box; }
+.qw-app [hidden] { display: none; }
+.qw-stage, .qw-backdrop, .qw-overlay { position: absolute; inset: 0; }
+.qw-stage { display: grid; place-items: center; overflow: hidden; }
+
+/* The last saved game, out of focus, until the game itself is behind the menus. */
+.qw-backdrop { background: #0b0908 center / cover; filter: blur(22px) brightness(0.55); transform: scale(1.08); }
+.qw-app:has(canvas) .qw-backdrop, .qw-app[data-screen='game'] .qw-backdrop { display: none; }
+
+.qw-overlay {
+  display: grid; place-items: center; overflow: auto; scrollbar-width: none;
+  padding: max(16px, var(--wg-safe-top, 0px)) 16px max(16px, var(--wg-safe-bottom, 0px));
+  background: linear-gradient(100deg, color-mix(in srgb, var(--accent) 38%, transparent), transparent 60%), rgb(8 6 5 / 0.66);
+}
+.qw-app[data-screen='game'] .qw-overlay { display: none; }
+/* Settings change the picture: let it be seen. */
+.qw-app[data-screen='settings'] .qw-overlay { background: rgb(8 6 5 / 0.35); }
+
+.qw-app h2 { margin: 0; font: 700 clamp(1.3rem, 3vw, 2rem) / 1.2 var(--display); letter-spacing: -0.02em; }
+.qw-app .kicker { margin: 0 0 4px; font-weight: 600; color: var(--muted); }
+.qw-app .text { margin: 0 0 8px; color: var(--muted); line-height: 1.5; user-select: text; }
+
+.qw-loading { display: grid; justify-items: center; gap: 22px; color: var(--muted); }
+.qw-loading img { width: min(240px, 46vw); border-radius: 12px; }
+.qw-loading p { margin: 0; }
+
+.qw-panel {
+  width: min(440px, 100%); display: grid; gap: 8px; padding: 26px; border-radius: 16px;
+  background: rgb(22 18 16 / 0.94); border: 1px solid var(--line); box-shadow: 0 40px 100px -30px #000;
+}
+.qw-panel header { margin-bottom: 10px; }
+.item {
+  all: unset; box-sizing: border-box; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 10px 16px; border-radius: 10px; background: rgb(255 255 255 / 0.06); font-weight: 600; cursor: pointer;
+}
+.item small { font-weight: 500; font-size: 0.82rem; color: var(--muted); text-align: right; }
+.item[disabled] { opacity: 0.45; cursor: default; }
+.item.is-focused { background: #fff; color: #14100e; box-shadow: var(--ring); }
+.item.is-focused small { color: #57504c; }
+.item.is-danger.is-focused { background: var(--danger); color: #1a0505; box-shadow: 0 0 0 3px var(--danger); }
+
+.qw-saves { width: min(1100px, 100%); max-height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 18px; }
+.qw-saves .grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px;
+  overflow-y: auto; scrollbar-width: none; padding: 6px; margin: -6px; scroll-padding: 6px;
+}
+.save { all: unset; box-sizing: border-box; display: grid; align-content: start; gap: 2px; min-width: 0; padding: 8px; border-radius: 12px; cursor: pointer; }
+.save .frame { display: block; aspect-ratio: 16 / 9; margin-bottom: 6px; border-radius: 6px; overflow: hidden; background: rgb(255 255 255 / 0.07); }
+.save .frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.save strong, .save small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save small { font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.save.is-empty .frame { background: none; border: 2px dashed rgb(255 255 255 / 0.2); }
+.save.is-empty strong { color: var(--muted); }
+.save[disabled] { opacity: 0.45; cursor: default; }
+.save.is-focused { background: #fff; color: #14100e; box-shadow: var(--ring); }
+.save.is-focused strong { color: inherit; }
+.save.is-focused small { color: #57504c; }
+.save.is-focused.is-empty .frame { border-color: rgb(0 0 0 / 0.3); }
+
+.qw-hints { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; color: var(--muted); font-size: 0.85rem; }
+.qw-hints .hint, .qw-hints span { all: unset; display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+.qw-hints .hint:hover { color: var(--text); }
+.qw-hints kbd {
+  display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+  background: rgb(255 255 255 / 0.14); color: var(--text); font: 700 0.72rem var(--ui);
+}
+.qw-hints kbd.is-A { color: #86efac; }
+.qw-hints kbd.is-B { color: #fca5a5; }
+.qw-hints kbd.is-Y { color: #fde047; }
+.qw-hints kbd.key { margin-left: -3px; background: none; border: 1px solid rgb(255 255 255 / 0.25); color: var(--muted); }
+/* On a touch screen the hints are the buttons. */
+@media (hover: none) and (pointer: coarse) {
+  .qw-hints kbd { display: none; }
+  .qw-hints .hint { min-height: 48px; padding: 0 18px; border-radius: 24px; background: rgb(255 255 255 / 0.1); color: var(--text); font-weight: 600; }
+}
+
+.qw-toast {
+  position: absolute; left: 50%; bottom: calc(28px + var(--wg-safe-bottom, 0px)); transform: translateX(-50%); margin: 0;
+  max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 10px; background: rgb(22 18 16 / 0.94); border: 1px solid var(--line);
+  font-weight: 600; pointer-events: none;
+}
+
+.qw-settings { width: 100%; max-height: 100%; display: grid; place-items: center; }
+.qw-settings .wg-settings { max-height: 100%; }
+
+/* The pause menu whole, on a laptop's window or a phone on its side. */
+@media (max-height: 640px) {
+  .qw-panel { padding: 14px 20px; gap: 5px; }
+  .qw-panel .item { min-height: 0; padding-block: clamp(4px, 1.4vh, 10px); }
+  .qw-panel h2 { font-size: 1.3rem; }
+  .qw-panel .qw-hints { margin-top: 4px; }
+  .qw-panel header { margin-bottom: 2px; }
+  .qw-panel .kicker { display: none; }
+}
+@media (max-width: 480px) { .qw-saves .grid { grid-template-columns: 1fr 1fr; gap: 8px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .item, .save { transition: background 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+}

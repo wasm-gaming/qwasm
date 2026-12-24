@@ -1,0 +1,311 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wasm-gaming <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:27:37 +0000
+Subject: [PATCH] Fix saved games with long strings
+
+A saved global or field longer than 255 characters overflowed a static buffer: LibreQuake's epilogue texts crashed the page on every save. Strings are written as they are, the tokenizer and the message formatters are bounded, and the loader's buffer is larger.
+---
+ WinQuake/common.c   | 12 ++++++------
+ WinQuake/common.h   |  4 +++-
+ WinQuake/console.c  |  8 ++++----
+ WinQuake/host.c     | 10 +++++-----
+ WinQuake/host_cmd.c |  6 ++++--
+ WinQuake/pr_edict.c | 19 ++++++++++---------
+ WinQuake/pr_exec.c  |  2 +-
+ WinQuake/sys_sdl.c  |  8 ++++----
+ 8 files changed, 37 insertions(+), 32 deletions(-)
+
+diff --git a/WinQuake/common.c b/WinQuake/common.c
+index 99bab2b..1165824 100644
+--- a/WinQuake/common.c
++++ b/WinQuake/common.c
+@@ -46,7 +46,7 @@ void COM_InitFilesystem (void);
+ #define PAK0_COUNT              339
+ #define PAK0_CRC                32981
+ 
+-char	com_token[1024];
++char	com_token[MAX_TOKEN];
+ int		com_argc;
+ char	**com_argv;
+ 
+@@ -951,8 +951,8 @@ skipwhite:
+ 				com_token[len] = 0;
+ 				return data;
+ 			}
+-			com_token[len] = c;
+-			len++;
++			if (len < MAX_TOKEN-1)
++				com_token[len++] = c;
+ 		}
+ 	}
+ 
+@@ -968,9 +968,9 @@ skipwhite:
+ // parse a regular word
+ 	do
+ 	{
+-		com_token[len] = c;
++		if (len < MAX_TOKEN-1)
++			com_token[len++] = c;
+ 		data++;
+-		len++;
+ 		c = *data;
+ 	if (c=='{' || c=='}'|| c==')'|| c=='(' || c=='\'' || c==':')
+ 			break;
+@@ -1183,7 +1183,7 @@ char    *va(char *format, ...)
+ 	static char             string[1024];
+ 	
+ 	va_start (argptr, format);
+-	vsprintf (string, format,argptr);
++	vsnprintf (string, sizeof(string), format,argptr);
+ 	va_end (argptr);
+ 
+ 	return string;  
+diff --git a/WinQuake/common.h b/WinQuake/common.h
+index 87d4a55..b2fd126 100644
+--- a/WinQuake/common.h
++++ b/WinQuake/common.h
+@@ -138,7 +138,9 @@ float Q_atof (char *str);
+ 
+ //============================================================================
+ 
+-extern	char		com_token[1024];
++// Long enough for any text a saved game holds; COM_Parse truncates past it.
++#define	MAX_TOKEN	16384
++extern	char		com_token[MAX_TOKEN];
+ extern	qboolean	com_eof;
+ 
+ char *COM_Parse (char *data);
+diff --git a/WinQuake/console.c b/WinQuake/console.c
+index 547f3c9..6528db3 100644
+--- a/WinQuake/console.c
++++ b/WinQuake/console.c
+@@ -365,7 +365,7 @@ void Con_DebugLog(char *file, char *fmt, ...)
+     int fd;
+     
+     va_start(argptr, fmt);
+-    vsprintf(data, fmt, argptr);
++    vsnprintf (data, sizeof(data), fmt, argptr);
+     va_end(argptr);
+     fd = open(file, O_WRONLY | O_CREAT | O_APPEND, 0666);
+     write(fd, data, strlen(data));
+@@ -389,7 +389,7 @@ void Con_Printf (char *fmt, ...)
+ 	static qboolean	inupdate;
+ 	
+ 	va_start (argptr,fmt);
+-	vsprintf (msg,fmt,argptr);
++	vsnprintf (msg, sizeof(msg), fmt,argptr);
+ 	va_end (argptr);
+ 	
+ // also echo to debugging console
+@@ -438,7 +438,7 @@ void Con_DPrintf (char *fmt, ...)
+ 		return;			// don't confuse non-developers with techie stuff...
+ 
+ 	va_start (argptr,fmt);
+-	vsprintf (msg,fmt,argptr);
++	vsnprintf (msg, sizeof(msg), fmt,argptr);
+ 	va_end (argptr);
+ 	
+ 	Con_Printf ("%s", msg);
+@@ -459,7 +459,7 @@ void Con_SafePrintf (char *fmt, ...)
+ 	int			temp;
+ 		
+ 	va_start (argptr,fmt);
+-	vsprintf (msg,fmt,argptr);
++	vsnprintf (msg, sizeof(msg), fmt,argptr);
+ 	va_end (argptr);
+ 
+ 	temp = scr_disabled_for_loading;
+diff --git a/WinQuake/host.c b/WinQuake/host.c
+index f72ddc1..e8ac34d 100644
+--- a/WinQuake/host.c
++++ b/WinQuake/host.c
+@@ -97,7 +97,7 @@ void Host_EndGame (char *message, ...)
+ 	char		string[1024];
+ 	
+ 	va_start (argptr,message);
+-	vsprintf (string,message,argptr);
++	vsnprintf (string, sizeof(string), message,argptr);
+ 	va_end (argptr);
+ 	Con_DPrintf ("Host_EndGame: %s\n",string);
+ 	
+@@ -135,7 +135,7 @@ void Host_Error (char *error, ...)
+ 	SCR_EndLoadingPlaque ();		// reenable screen updates
+ 
+ 	va_start (argptr,error);
+-	vsprintf (string,error,argptr);
++	vsnprintf (string, sizeof(string), error,argptr);
+ 	va_end (argptr);
+ 	Con_Printf ("Host_Error: %s\n",string);
+ 	
+@@ -288,7 +288,7 @@ void SV_ClientPrintf (char *fmt, ...)
+ 	char		string[1024];
+ 	
+ 	va_start (argptr,fmt);
+-	vsprintf (string, fmt,argptr);
++	vsnprintf (string, sizeof(string), fmt,argptr);
+ 	va_end (argptr);
+ 	
+ 	MSG_WriteByte (&host_client->message, svc_print);
+@@ -309,7 +309,7 @@ void SV_BroadcastPrintf (char *fmt, ...)
+ 	int			i;
+ 	
+ 	va_start (argptr,fmt);
+-	vsprintf (string, fmt,argptr);
++	vsnprintf (string, sizeof(string), fmt,argptr);
+ 	va_end (argptr);
+ 	
+ 	for (i=0 ; i<svs.maxclients ; i++)
+@@ -333,7 +333,7 @@ void Host_ClientCommands (char *fmt, ...)
+ 	char		string[1024];
+ 	
+ 	va_start (argptr,fmt);
+-	vsprintf (string, fmt,argptr);
++	vsnprintf (string, sizeof(string), fmt,argptr);
+ 	va_end (argptr);
+ 	
+ 	MSG_WriteByte (&host_client->message, svc_stufftext);
+diff --git a/WinQuake/host_cmd.c b/WinQuake/host_cmd.c
+index f40db9a..a2e457f 100644
+--- a/WinQuake/host_cmd.c
++++ b/WinQuake/host_cmd.c
+@@ -569,7 +569,8 @@ void Host_Loadgame_f (void)
+ 	FILE	*f;
+ 	char	mapname[MAX_QPATH];
+ 	float	time, tfloat;
+-	char	str[32768], *start;
++	static char	str[262144];	// one edict, or all the globals
++	char	*start;
+ 	int		i, r;
+ 	edict_t	*ent;
+ 	int		entnum;
+@@ -774,7 +775,8 @@ int LoadGamestate(char *level, char *startspot)
+ 	FILE	*f;
+ 	char	mapname[MAX_QPATH];
+ 	float	time, sk;
+-	char	str[32768], *start;
++	static char	str[262144];	// one edict, or all the globals
++	char	*start;
+ 	int		i, r;
+ 	edict_t	*ent;
+ 	int		entnum;
+diff --git a/WinQuake/pr_edict.c b/WinQuake/pr_edict.c
+index 9680bb7..adc496f 100644
+--- a/WinQuake/pr_edict.c
++++ b/WinQuake/pr_edict.c
+@@ -288,18 +288,18 @@ char *PR_ValueString (etype_t type, eval_t *val)
+ 	switch (type)
+ 	{
+ 	case ev_string:
+-		sprintf (line, "%s", pr_strings + val->string);
++		snprintf (line, sizeof(line), "%s", pr_strings + val->string);
+ 		break;
+ 	case ev_entity:	
+ 		sprintf (line, "entity %i", NUM_FOR_EDICT(PROG_TO_EDICT(val->edict)) );
+ 		break;
+ 	case ev_function:
+ 		f = pr_functions + val->function;
+-		sprintf (line, "%s()", pr_strings + f->s_name);
++		snprintf (line, sizeof(line), "%s()", pr_strings + f->s_name);
+ 		break;
+ 	case ev_field:
+ 		def = ED_FieldAtOfs ( val->_int );
+-		sprintf (line, ".%s", pr_strings + def->s_name);
++		snprintf (line, sizeof(line), ".%s", pr_strings + def->s_name);
+ 		break;
+ 	case ev_void:
+ 		sprintf (line, "void");
+@@ -340,18 +340,19 @@ char *PR_UglyValueString (etype_t type, eval_t *val)
+ 	switch (type)
+ 	{
+ 	case ev_string:
+-		sprintf (line, "%s", pr_strings + val->string);
+-		break;
++		// A string has no length limit (LibreQuake's epilogues are longer than
++		// the buffer), so it is returned as it is instead of copied.
++		return pr_strings + val->string;
+ 	case ev_entity:	
+ 		sprintf (line, "%i", NUM_FOR_EDICT(PROG_TO_EDICT(val->edict)));
+ 		break;
+ 	case ev_function:
+ 		f = pr_functions + val->function;
+-		sprintf (line, "%s", pr_strings + f->s_name);
++		snprintf (line, sizeof(line), "%s", pr_strings + f->s_name);
+ 		break;
+ 	case ev_field:
+ 		def = ED_FieldAtOfs ( val->_int );
+-		sprintf (line, "%s", pr_strings + def->s_name);
++		snprintf (line, sizeof(line), "%s", pr_strings + def->s_name);
+ 		break;
+ 	case ev_void:
+ 		sprintf (line, "void");
+@@ -393,7 +394,7 @@ char *PR_GlobalString (int ofs)
+ 	else
+ 	{
+ 		s = PR_ValueString (def->type, val);
+-		sprintf (line,"%i(%s)%s", ofs, pr_strings + def->s_name, s);
++		snprintf (line, sizeof(line)-1, "%i(%s)%s", ofs, pr_strings + def->s_name, s);
+ 	}
+ 	
+ 	i = strlen(line);
+@@ -414,7 +415,7 @@ char *PR_GlobalStringNoContents (int ofs)
+ 	if (!def)
+ 		sprintf (line,"%i(\?)", ofs);
+ 	else
+-		sprintf (line,"%i(%s)", ofs, pr_strings + def->s_name);
++		snprintf (line, sizeof(line)-1, "%i(%s)", ofs, pr_strings + def->s_name);
+ 	
+ 	i = strlen(line);
+ 	for ( ; i<20 ; i++)
+diff --git a/WinQuake/pr_exec.c b/WinQuake/pr_exec.c
+index 4f2aa36..473d7b9 100644
+--- a/WinQuake/pr_exec.c
++++ b/WinQuake/pr_exec.c
+@@ -264,7 +264,7 @@ void PR_RunError (char *error, ...)
+ 	char		string[1024];
+ 
+ 	va_start (argptr,error);
+-	vsprintf (string,error,argptr);
++	vsnprintf (string, sizeof(string), error,argptr);
+ 	va_end (argptr);
+ 
+ 	PR_PrintStatement (pr_statements + pr_xstatement);
+diff --git a/WinQuake/sys_sdl.c b/WinQuake/sys_sdl.c
+index 22d75f4..b9021e8 100644
+--- a/WinQuake/sys_sdl.c
++++ b/WinQuake/sys_sdl.c
+@@ -58,7 +58,7 @@ void Sys_Printf (char *fmt, ...)
+ 	char		text[1024];
+ 	
+ 	va_start (argptr,fmt);
+-	vsprintf (text,fmt,argptr);
++	vsnprintf (text, sizeof(text), fmt,argptr);
+ 	va_end (argptr);
+ 	fprintf(stdout, "%s", text);
+ 	
+@@ -110,7 +110,7 @@ void Sys_Error (char *error, ...)
+     char        string[1024];
+ 
+     va_start (argptr,error);
+-    vsprintf (string,error,argptr);
++    vsnprintf (string, sizeof(string), error,argptr);
+     va_end (argptr);
+ 	fprintf(stdout, "Error: %s\n", string);
+ 
+@@ -125,7 +125,7 @@ void Sys_Warn (char *warning, ...)
+     char        string[1024];
+     
+     va_start (argptr,warning);
+-    vsprintf (string,warning,argptr);
++    vsnprintf (string, sizeof(string), warning,argptr);
+     va_end (argptr);
+ 	fprintf(stdout, "Warning: %s", string);
+ } 
+@@ -292,7 +292,7 @@ void Sys_DebugLog(char *file, char *fmt, ...)
+     FILE *fp;
+     
+     va_start(argptr, fmt);
+-    vsprintf(data, fmt, argptr);
++    vsnprintf (data, sizeof(data), fmt, argptr);
+     va_end(argptr);
+     fp = fopen(file, "a");
+     fwrite(data, strlen(data), 1, fp);

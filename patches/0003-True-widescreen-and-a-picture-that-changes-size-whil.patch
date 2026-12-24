@@ -1,0 +1,266 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wasm-gaming <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:28:00 +0000
+Subject: [PATCH] True widescreen, and a picture that changes size while
+ playing
+
+Square pixels at any shape, with the horizontal field of view widened from the 4:3 one. The frame, depth and surface buffers leave the hunk so VID_SetSize can replace them. Up to 2040x1536, the most the edge list's fixed point takes. The mouse turns the same at any resolution.
+---
+ WinQuake/r_shared.h |   5 +-
+ WinQuake/screen.c   |   5 ++
+ WinQuake/vid.h      |   3 +
+ WinQuake/vid_sdl.c  | 147 ++++++++++++++++++++++++++++++--------------
+ 4 files changed, 111 insertions(+), 49 deletions(-)
+
+diff --git a/WinQuake/r_shared.h b/WinQuake/r_shared.h
+index f2a6db3..af2b843 100644
+--- a/WinQuake/r_shared.h
++++ b/WinQuake/r_shared.h
+@@ -30,8 +30,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #define MAXWORKINGVERTS	(MAXVERTS+4)	// max points in an intermediate
+ 										//  polygon (while processing)
+ // !!! if this is changed, it must be changed in d_ifacea.h too !!!
+-#define	MAXHEIGHT		1024
+-#define	MAXWIDTH		1280
++#define	MAXHEIGHT		1536
++// Edges keep x in 12.20 fixed point (r_edge.c), so the picture stays under 2048 wide
++#define	MAXWIDTH		2040
+ #define MAXDIMENSION	((MAXHEIGHT > MAXWIDTH) ? MAXHEIGHT : MAXWIDTH)
+ 
+ #define SIN_BUFFER_SIZE	(MAXDIMENSION+CYCLE)
+diff --git a/WinQuake/screen.c b/WinQuake/screen.c
+index c970683..742ec70 100644
+--- a/WinQuake/screen.c
++++ b/WinQuake/screen.c
+@@ -246,7 +246,12 @@ static void SCR_CalcRefdef (void)
+ 	if (scr_fov.value > 170)
+ 		Cvar_Set ("fov","170");
+ 
++// "fov" is what a 4:3 screen shows; a wider one shows more at the sides, with the same
++// height, instead of a stretched picture
+ 	r_refdef.fov_x = scr_fov.value;
++	if (vid.width * 3 > vid.height * 4)
++		r_refdef.fov_x = 360/M_PI * atan (tan (scr_fov.value/360*M_PI)
++			* ((float)vid.width / vid.height) / (4.0/3.0));
+ 	r_refdef.fov_y = CalcFov (r_refdef.fov_x, r_refdef.vrect.width, r_refdef.vrect.height);
+ 
+ // intermission is always full screen	
+diff --git a/WinQuake/vid.h b/WinQuake/vid.h
+index 1708ba8..ba25e09 100644
+--- a/WinQuake/vid.h
++++ b/WinQuake/vid.h
+@@ -70,6 +70,9 @@ void	VID_Init (unsigned char *palette);
+ // the palette data will go away after the call, so it must be copied off if
+ // the video driver will need it again
+ 
++void	VID_SetSize (int width, int height);
++// Changes the size of the picture while playing; it is kept within the renderer's limits
++
+ void	VID_Shutdown (void);
+ // Called at shutdown
+ 
+diff --git a/WinQuake/vid_sdl.c b/WinQuake/vid_sdl.c
+index 4bbaacf..784e663 100644
+--- a/WinQuake/vid_sdl.c
++++ b/WinQuake/vid_sdl.c
+@@ -85,6 +85,84 @@ static qboolean force_entire_redraw = false;
+ #endif
+ 
+ #ifndef GLQUAKE
++/*
++================
++VID_ClampSize
++
++What the renderer takes: it rounds the width down to 8 itself, leaving a strip.
++================
++*/
++static void VID_ClampSize (int *width, int *height)
++{
++    if (*width > MAXWIDTH) *width = MAXWIDTH;
++    if (*width < 320) *width = 320;
++    if (*height > MAXHEIGHT) *height = MAXHEIGHT;
++    if (*height < 200) *height = 200;
++    *width &= ~7;
++    *height &= ~1;
++}
++
++/*
++================
++VID_AllocBuffers
++
++Everything whose size follows the picture's: the frame, the depth buffer and the surface
++cache. On the heap rather than on Quake's hunk, so that it can change while playing.
++================
++*/
++static void VID_AllocBuffers (int width, int height)
++{
++    int zsize = width * height * sizeof (*d_pzbuffer);
++    int cachesize = D_SurfaceCacheForRes (width, height);
++
++    if (texture != NULL)
++        SDL_DestroyTexture (texture);
++    free (pixels);
++    free (d_pzbuffer);
++
++    texture = SDL_CreateTexture (renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, width, height);
++    pixels = calloc (1, width * height);
++    d_pzbuffer = malloc (zsize + cachesize);
++
++    if (texture == NULL || pixels == NULL || d_pzbuffer == NULL)
++        Sys_Error ("VID: Not enough memory for %dx%d\n", width, height);
++
++    D_InitCaches ((byte *)d_pzbuffer + zsize, cachesize);
++
++    vid.width = VGA_width = width;
++    vid.height = VGA_height = height;
++    vid.rowbytes = VGA_rowbytes = width;
++    vid.buffer = VGA_pagebase = pixels;
++    vid.conbuffer = vid.buffer;
++    vid.conrowbytes = vid.rowbytes;
++    vid.conwidth = width;
++    vid.conheight = height;
++    vid.direct = 0;
++    vid.aspect = 1.0;  // Square pixels, whatever the shape of the picture
++}
++
++/*
++================
++VID_SetSize
++
++Changes the size of the picture, between frames.
++================
++*/
++void VID_SetSize (int width, int height)
++{
++    VID_ClampSize (&width, &height);
++    if (window == NULL || (width == vid.width && height == vid.height))
++        return;
++
++    D_FlushCaches ();  // Surfaces point into the cache that is about to go
++    SDL_SetWindowSize (window, width, height);
++    VID_AllocBuffers (width, height);
++
++    vid.recalc_refdef = 1;
++    scr_fullupdate = 0;
++    force_entire_redraw = true;
++}
++
+ void render_rgb(uint32_t* rgb_values, int x, int y, int width, int height)
+ {
+     int xp, yp, offset, loc;
+@@ -273,8 +351,6 @@ void    VID_Init (unsigned char *palette)
+     int pnum;
+     Uint32 flags;
+ #ifndef GLQUAKE
+-    int cachesize, chunk;
+-    byte *cache;
+ #else
+     char gldir[MAX_OSPATH];
+ #endif
+@@ -311,11 +387,14 @@ void    VID_Init (unsigned char *palette)
+             Sys_Error("VID: Bad window width/height\n");
+     }
+ 
+-    if (vid.width < 320)
+-        vid.width = 320;
+-
+-    if (vid.height < 200)
+-        vid.height = 200;
++#ifndef GLQUAKE
++    {
++        int width = vid.width, height = vid.height;
++        VID_ClampSize(&width, &height);
++        vid.width = width;
++        vid.height = height;
++    }
++#endif
+ 
+     // Match console size to video
+     vid.conwidth = vid.width;
+@@ -348,35 +427,12 @@ void    VID_Init (unsigned char *palette)
+         Sys_Error("VID: Couldn't create renderer: %s\n", SDL_GetError());
+ 
+     SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");  // There shouldn't be any non-integer scaling
+-    SDL_RenderSetLogicalSize(renderer, vid.width, vid.height);
+-
+-    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, vid.width, vid.height);
+-
+-    if (texture == NULL)
+-        Sys_Error("VID: Couldn't create render texture: %s\n", SDL_GetError());
+-
+     VID_SetPalette(palette);
+     format = SDL_AllocFormat(SDL_PIXELFORMAT_RGB888);
+     SDL_SetWindowTitle(window, "Quake");
+-    // now know everything we need to know about the buffer
+-    VGA_width = vid.width;
+-    VGA_height = vid.height;
+-
+-    // Allocate memory for 8-bit background framebuffer
+-    pixels = malloc(VGA_width * VGA_height);
+-
+-    if (pixels == NULL)
+-        Sys_Error("VID: Not enough memory for 8-bit buffer\n");
+-
+-    VGA_pagebase = vid.buffer = pixels;
+-    VGA_rowbytes = vid.rowbytes = VGA_width;
+-    vid.conbuffer = vid.buffer;
+-    vid.conrowbytes = vid.rowbytes;
+-    vid.direct = 0;
++    VID_AllocBuffers(vid.width, vid.height);
+ #endif
+ 
+-    vid.aspect = ((float)vid.height / (float)vid.width) * (320.0 / 240.0);
+     vid.numpages = 1;
+     vid.colormap = host_colormap;
+     vid.fullbright = 256 - LittleLong (*((int *)vid.colormap + 2048));
+@@ -396,20 +452,6 @@ void    VID_Init (unsigned char *palette)
+ 
+     Check_Gamma(palette);
+     VID_SetPalette(palette);
+-#else
+-    // allocate z buffer and surface cache
+-    chunk = vid.width * vid.height * sizeof (*d_pzbuffer);
+-    cachesize = D_SurfaceCacheForRes (vid.width, vid.height);
+-    chunk += cachesize;
+-    d_pzbuffer = Hunk_HighAllocName(chunk, "video");
+-
+-    if (d_pzbuffer == NULL)
+-        Sys_Error("VID: Not enough memory for video mode\n");
+-
+-    // initialize the cache memory 
+-    cache = (byte *) d_pzbuffer
+-            + vid.width * vid.height * sizeof (*d_pzbuffer);
+-    D_InitCaches (cache, cachesize);
+ #endif
+ 
+     // initialize the mouse
+@@ -527,6 +569,14 @@ void D_EndDirectRect (int x, int y, int width, int height)
+ }
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++static float mouse_scale(void)
++{
++    int shown = EM_ASM_INT({ return Module['canvas'].clientWidth; });
++    return shown > 0 ? 2.0 * shown / vid.width : 2.0;
++}
++#endif
++
+ /*
+ ================
+ Sys_SendKeyEvents
+@@ -642,8 +692,11 @@ void Sys_SendKeyEvents(void)
+                 // when captured in WebAssembly -- it is constrained to the
+                 // bounding box, but relative moves can still travel outside
+                 if (mouse_ready) {
+-                    mouse_x = event.motion.xrel*2;
+-                    mouse_y = event.motion.yrel*2;
++                    // SDL scales the movement to the size of the picture: undo it, so
++                    // that the same gesture turns the same at any resolution
++                    float scale = mouse_scale();
++                    mouse_x += event.motion.xrel*scale;
++                    mouse_y += event.motion.yrel*scale;
+                 } else {
+                     SDL_SetRelativeMouseMode(SDL_TRUE);  // Delayed switch to relative mode
+                     mouse_ready = true;  // Drop the first (usually large) movement

@@ -1,0 +1,390 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wasm-gaming <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:50:31 +0000
+Subject: [PATCH] Room for larger levels
+
+---
+ WinQuake/bspfile.h  |  2 +-
+ WinQuake/client.h   |  6 +++---
+ WinQuake/model.c    | 32 ++++++++++++++++++++------------
+ WinQuake/model.h    | 11 +++++++++--
+ WinQuake/net.h      |  2 +-
+ WinQuake/pr_exec.c  |  4 ++--
+ WinQuake/progs.h    |  2 +-
+ WinQuake/quakedef.h |  6 +++---
+ WinQuake/r_bsp.c    |  4 ++--
+ WinQuake/r_shared.h |  4 ++--
+ WinQuake/server.h   |  2 +-
+ WinQuake/snd_dma.c  |  2 +-
+ WinQuake/snd_mem.c  |  2 +-
+ WinQuake/sound.h    |  2 +-
+ WinQuake/sv_main.c  |  2 ++
+ WinQuake/world.c    |  6 +++---
+ 16 files changed, 53 insertions(+), 36 deletions(-)
+
+diff --git a/WinQuake/bspfile.h b/WinQuake/bspfile.h
+index 3089026..2c49110 100644
+--- a/WinQuake/bspfile.h
++++ b/WinQuake/bspfile.h
+@@ -31,7 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
+ #define	MAX_MAP_PLANES		32767
+ #define	MAX_MAP_NODES		32767		// because negative shorts are contents
+ #define	MAX_MAP_CLIPNODES	32767		//
+-#define	MAX_MAP_LEAFS		8192
++#define	MAX_MAP_LEAFS		65536
+ #define	MAX_MAP_VERTS		65535
+ #define	MAX_MAP_FACES		65535
+ #define	MAX_MAP_MARKSURFACES 65535
+diff --git a/WinQuake/client.h b/WinQuake/client.h
+index 7c59ee9..798013f 100644
+--- a/WinQuake/client.h
++++ b/WinQuake/client.h
+@@ -92,7 +92,7 @@ typedef struct
+ 	vec3_t	start, end;
+ } beam_t;
+ 
+-#define	MAX_EFRAGS		640
++#define	MAX_EFRAGS		8192
+ 
+ #define	MAX_MAPSTRING	2048
+ #define	MAX_DEMOS		8
+@@ -270,7 +270,7 @@ extern	cvar_t	m_side;
+ 
+ 
+ #define	MAX_TEMP_ENTITIES	64			// lightning bolts, etc
+-#define	MAX_STATIC_ENTITIES	128			// torches, etc
++#define	MAX_STATIC_ENTITIES	1024			// torches, etc
+ 
+ extern	client_state_t	cl;
+ 
+@@ -303,7 +303,7 @@ void CL_Disconnect (void);
+ void CL_Disconnect_f (void);
+ void CL_NextDemo (void);
+ 
+-#define			MAX_VISEDICTS	256
++#define			MAX_VISEDICTS	2048
+ extern	int				cl_numvisedicts;
+ extern	entity_t		*cl_visedicts[MAX_VISEDICTS];
+ 
+diff --git a/WinQuake/model.c b/WinQuake/model.c
+index e3bd9fb..04f6ab0 100644
+--- a/WinQuake/model.c
++++ b/WinQuake/model.c
+@@ -35,7 +35,7 @@ model_t *Mod_LoadModel (model_t *mod, qboolean crash);
+ 
+ byte	mod_novis[MAX_MAP_LEAFS/8];
+ 
+-#define	MAX_MOD_KNOWN	256
++#define	MAX_MOD_KNOWN	1024
+ model_t	mod_known[MAX_MOD_KNOWN];
+ int		mod_numknown;
+ 
+@@ -142,7 +142,7 @@ byte *Mod_DecompressVis (byte *in, model_t *model)
+ 	
+ 		c = in[1];
+ 		in += 2;
+-		while (c)
++		while (c && out - decompressed < row)
+ 		{
+ 			*out++ = 0;
+ 			c--;
+@@ -785,7 +785,7 @@ void Mod_LoadFaces (lump_t *l)
+ 		out->numedges = LittleShort(in->numedges);		
+ 		out->flags = 0;
+ 
+-		planenum = LittleShort(in->planenum);
++		planenum = (unsigned short)LittleShort(in->planenum);
+ 		side = LittleShort(in->side);
+ 		if (side)
+ 			out->flags |= SURF_PLANEBACK;			
+@@ -921,8 +921,8 @@ void Mod_LoadLeafs (lump_t *l)
+ 		out->contents = p;
+ 
+ 		out->firstmarksurface = loadmodel->marksurfaces +
+-			LittleShort(in->firstmarksurface);
+-		out->nummarksurfaces = LittleShort(in->nummarksurfaces);
++			(unsigned short)LittleShort(in->firstmarksurface);
++		out->nummarksurfaces = (unsigned short)LittleShort(in->nummarksurfaces);
+ 		
+ 		p = LittleLong(in->visofs);
+ 		if (p == -1)
+@@ -943,8 +943,9 @@ Mod_LoadClipnodes
+ */
+ void Mod_LoadClipnodes (lump_t *l)
+ {
+-	dclipnode_t *in, *out;
+-	int			i, count;
++	dclipnode_t *in;
++	mclipnode_t *out;
++	int			i, j, count;
+ 	hull_t		*hull;
+ 
+ 	in = (void *)(mod_base + l->fileofs);
+@@ -983,8 +984,12 @@ void Mod_LoadClipnodes (lump_t *l)
+ 	for (i=0 ; i<count ; i++, out++, in++)
+ 	{
+ 		out->planenum = LittleLong(in->planenum);
+-		out->children[0] = LittleShort(in->children[0]);
+-		out->children[1] = LittleShort(in->children[1]);
++		for (j=0 ; j<2 ; j++)
++		{
++			out->children[j] = (unsigned short)LittleShort(in->children[j]);
++			if (out->children[j] >= count)
++				out->children[j] -= 65536;
++		}
+ 	}
+ }
+ 
+@@ -998,7 +1003,7 @@ Deplicate the drawing hull structure as a clipping hull
+ void Mod_MakeHull0 (void)
+ {
+ 	mnode_t		*in, *child;
+-	dclipnode_t *out;
++	mclipnode_t *out;
+ 	int			i, j, count;
+ 	hull_t		*hull;
+ 	
+@@ -1049,7 +1054,7 @@ void Mod_LoadMarksurfaces (lump_t *l)
+ 
+ 	for ( i=0 ; i<count ; i++)
+ 	{
+-		j = LittleShort(in[i]);
++		j = (unsigned short)LittleShort(in[i]);
+ 		if (j >= loadmodel->numsurfaces)
+ 			Sys_Error ("Mod_ParseMarksurfaces: bad surface number");
+ 		out[i] = loadmodel->surfaces + j;
+@@ -1152,7 +1157,10 @@ void Mod_LoadBrushModel (model_t *mod, void *buffer)
+ 
+ 	i = LittleLong (header->version);
+ 	if (i != BSPVERSION)
+-		Sys_Error ("Mod_LoadBrushModel: %s has wrong version number (%i should be %i)", mod->name, i, BSPVERSION);
++	{
++		mod->needload = NL_NEEDS_LOADED;	// not left as if it were loaded
++		Host_Error ("%s is in a format made for newer engines", mod->name);
++	}
+ 
+ // swap all the lumps
+ 	mod_base = (byte *)header;
+diff --git a/WinQuake/model.h b/WinQuake/model.h
+index 2e89862..8b4afde 100644
+--- a/WinQuake/model.h
++++ b/WinQuake/model.h
+@@ -166,9 +166,16 @@ typedef struct mleaf_s
+ } mleaf_t;
+ 
+ // !!! if this is changed, it must be changed in asm_i386.h too !!!
++// as in the file, but with room for more than 32767 nodes
+ typedef struct
+ {
+-	dclipnode_t	*clipnodes;
++	int			planenum;
++	int			children[2];	// negative numbers are contents
++} mclipnode_t;
++
++typedef struct
++{
++	mclipnode_t	*clipnodes;
+ 	mplane_t	*planes;
+ 	int			firstclipnode;
+ 	int			lastclipnode;
+@@ -347,7 +354,7 @@ typedef struct model_s
+ 	int			*surfedges;
+ 
+ 	int			numclipnodes;
+-	dclipnode_t	*clipnodes;
++	mclipnode_t	*clipnodes;
+ 
+ 	int			nummarksurfaces;
+ 	msurface_t	**marksurfaces;
+diff --git a/WinQuake/net.h b/WinQuake/net.h
+index 35da9fa..401b802 100644
+--- a/WinQuake/net.h
++++ b/WinQuake/net.h
+@@ -28,7 +28,7 @@ struct qsockaddr
+ 
+ #define	NET_NAMELEN			64
+ 
+-#define NET_MAXMESSAGE		8192
++#define NET_MAXMESSAGE		65000
+ #define NET_HEADERSIZE		(2 * sizeof(unsigned int))
+ #define NET_DATAGRAMSIZE	(MAX_DATAGRAM + NET_HEADERSIZE)
+ 
+diff --git a/WinQuake/pr_exec.c b/WinQuake/pr_exec.c
+index 473d7b9..3e7bcc0 100644
+--- a/WinQuake/pr_exec.c
++++ b/WinQuake/pr_exec.c
+@@ -31,11 +31,11 @@ typedef struct
+ 	dfunction_t		*f;
+ } prstack_t;
+ 
+-#define	MAX_STACK_DEPTH		32
++#define	MAX_STACK_DEPTH		256
+ prstack_t	pr_stack[MAX_STACK_DEPTH];
+ int			pr_depth;
+ 
+-#define	LOCALSTACK_SIZE		2048
++#define	LOCALSTACK_SIZE		16384
+ int			localstack[LOCALSTACK_SIZE];
+ int			localstack_used;
+ 
+diff --git a/WinQuake/progs.h b/WinQuake/progs.h
+index 6d3aa8a..357b9c3 100644
+--- a/WinQuake/progs.h
++++ b/WinQuake/progs.h
+@@ -31,7 +31,7 @@ typedef union eval_s
+ 	int				edict;
+ } eval_t;	
+ 
+-#define	MAX_ENT_LEAFS	16
++#define	MAX_ENT_LEAFS	64
+ typedef struct edict_s
+ {
+ 	qboolean	free;
+diff --git a/WinQuake/quakedef.h b/WinQuake/quakedef.h
+index 7963591..843291e 100644
+--- a/WinQuake/quakedef.h
++++ b/WinQuake/quakedef.h
+@@ -99,13 +99,13 @@ void	VID_UnlockBuffer (void);
+ 
+ #define	ON_EPSILON		0.1			// point on plane side epsilon
+ 
+-#define	MAX_MSGLEN		8000		// max length of a reliable message
+-#define	MAX_DATAGRAM	1024		// max length of unreliable message
++#define	MAX_MSGLEN		60000		// max length of a reliable message
++#define	MAX_DATAGRAM	16000		// max length of unreliable message
+ 
+ //
+ // per-level limits
+ //
+-#define	MAX_EDICTS		600			// FIXME: ouch! ouch! ouch!
++#define	MAX_EDICTS		4096		// sounds carry the number in 12 bits
+ #define	MAX_LIGHTSTYLES	64
+ #define	MAX_MODELS		256			// these are sent over the net as bytes
+ #define	MAX_SOUNDS		256			// so they cannot be blindly increased
+diff --git a/WinQuake/r_bsp.c b/WinQuake/r_bsp.c
+index 70e42f9..051df03 100644
+--- a/WinQuake/r_bsp.c
++++ b/WinQuake/r_bsp.c
+@@ -41,8 +41,8 @@ int				r_currentbkey;
+ 
+ typedef enum {touchessolid, drawnode, nodrawnode} solidstate_t;
+ 
+-#define MAX_BMODEL_VERTS	500			// 6K
+-#define MAX_BMODEL_EDGES	1000		// 12K
++#define MAX_BMODEL_VERTS	4000			// 6K
++#define MAX_BMODEL_EDGES	8000		// 12K
+ 
+ static mvertex_t	*pbverts;
+ static bedge_t		*pbedges;
+diff --git a/WinQuake/r_shared.h b/WinQuake/r_shared.h
+index af2b843..c9a4e04 100644
+--- a/WinQuake/r_shared.h
++++ b/WinQuake/r_shared.h
+@@ -63,9 +63,9 @@ extern	vec3_t	vpn, base_vpn;
+ extern	vec3_t	vright, base_vright;
+ extern	entity_t		*currententity;
+ 
+-#define NUMSTACKEDGES		2400
++#define NUMSTACKEDGES		12000
+ #define	MINEDGES			NUMSTACKEDGES
+-#define NUMSTACKSURFACES	800
++#define NUMSTACKSURFACES	4000
+ #define MINSURFACES			NUMSTACKSURFACES
+ #define	MAXSPANS			3000
+ 
+diff --git a/WinQuake/server.h b/WinQuake/server.h
+index 2d4dfeb..4e25c33 100644
+--- a/WinQuake/server.h
++++ b/WinQuake/server.h
+@@ -68,7 +68,7 @@ typedef struct
+ 	byte		reliable_datagram_buf[MAX_DATAGRAM];
+ 
+ 	sizebuf_t	signon;
+-	byte		signon_buf[8192];
++	byte		signon_buf[MAX_MSGLEN-1000];
+ } server_t;
+ 
+ 
+diff --git a/WinQuake/snd_dma.c b/WinQuake/snd_dma.c
+index ed62b0a..cb42603 100644
+--- a/WinQuake/snd_dma.c
++++ b/WinQuake/snd_dma.c
+@@ -57,7 +57,7 @@ int			soundtime;		// sample PAIRS
+ int   		paintedtime; 	// sample PAIRS
+ 
+ 
+-#define	MAX_SFX		512
++#define	MAX_SFX		1024
+ sfx_t		*known_sfx;		// hunk allocated [MAX_SFX]
+ int			num_sfx;
+ 
+diff --git a/WinQuake/snd_mem.c b/WinQuake/snd_mem.c
+index 71e32aa..c6213ae 100644
+--- a/WinQuake/snd_mem.c
++++ b/WinQuake/snd_mem.c
+@@ -303,7 +303,7 @@ wavinfo_t GetWavinfo (char *name, byte *wav, int wavlength)
+ 		FindNextChunk ("LIST");
+ 		if (data_p)
+ 		{
+-			if (!strncmp (data_p + 28, "mark", 4))
++			if (data_p + 32 <= iff_end && !strncmp (data_p + 28, "mark", 4))
+ 			{	// this is not a proper parse, but it works with cooledit...
+ 				data_p += 24;
+ 				i = GetLittleLong ();	// samples in loop
+diff --git a/WinQuake/sound.h b/WinQuake/sound.h
+index 1ba08d3..259f613 100644
+--- a/WinQuake/sound.h
++++ b/WinQuake/sound.h
+@@ -127,7 +127,7 @@ void SNDDMA_Shutdown(void);
+ // User-setable variables
+ // ====================================================================
+ 
+-#define	MAX_CHANNELS			128
++#define	MAX_CHANNELS			1024
+ #define	MAX_DYNAMIC_CHANNELS	8
+ 
+ 
+diff --git a/WinQuake/sv_main.c b/WinQuake/sv_main.c
+index cacc8e4..548abb8 100644
+--- a/WinQuake/sv_main.c
++++ b/WinQuake/sv_main.c
+@@ -1135,6 +1135,8 @@ void SV_SpawnServer (char *server)
+ 		return;
+ 	}
+ 	sv.models[1] = sv.worldmodel;
++	if (sv.worldmodel->numsubmodels >= MAX_MODELS)
++		Host_Error ("%s has %i moving parts, and Quake can only count to %i", sv.modelname, sv.worldmodel->numsubmodels, MAX_MODELS);
+ 	
+ //
+ // clear world interaction links
+diff --git a/WinQuake/world.c b/WinQuake/world.c
+index e1acfea..33c1962 100644
+--- a/WinQuake/world.c
++++ b/WinQuake/world.c
+@@ -54,7 +54,7 @@ HULL BOXES
+ 
+ 
+ static	hull_t		box_hull;
+-static	dclipnode_t	box_clipnodes[6];
++static	mclipnode_t	box_clipnodes[6];
+ static	mplane_t	box_planes[6];
+ 
+ /*
+@@ -491,7 +491,7 @@ SV_HullPointContents
+ int SV_HullPointContents (hull_t *hull, int num, vec3_t p)
+ {
+ 	float		d;
+-	dclipnode_t	*node;
++	mclipnode_t	*node;
+ 	mplane_t	*plane;
+ 
+ 	while (num >= 0)
+@@ -580,7 +580,7 @@ SV_RecursiveHullCheck
+ */
+ qboolean SV_RecursiveHullCheck (hull_t *hull, int num, float p1f, float p2f, vec3_t p1, vec3_t p2, trace_t *trace)
+ {
+-	dclipnode_t	*node;
++	mclipnode_t	*node;
+ 	mplane_t	*plane;
+ 	float		t1, t2;
+ 	float		frac;

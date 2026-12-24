@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quake in the browser</title>
+<link rel="icon" href="data:,">
+<!-- The smallest host of Quake's app: it asks for the PAK files, keeps them in this browser (OPFS)
+     and mounts the app. Serve the folder over http(s): modules do not load from file://. -->
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #0b0908; color: #f4f6fb; font: 500 1rem/1.5 system-ui, sans-serif; }
+  #app { position: fixed; inset: 0; }
+  main { min-height: 100%; box-sizing: border-box; display: grid; place-content: center; justify-items: start; gap: 14px; padding: 24px; max-width: 560px; margin: auto; }
+  h1 { margin: 0; font-size: 1.8rem; line-height: 1.2; }
+  p { margin: 0; color: #a3a9b8; }
+  label, button { display: inline-block; padding: 12px 20px; border: 0; border-radius: 10px; background: #fff; color: #14100e; font: 600 1rem system-ui, sans-serif; cursor: pointer; }
+  label:focus-within, button:focus-visible { outline: 3px solid #e0703a; outline-offset: 3px; }
+  button { background: #2a2320; color: inherit; }
+  input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  body.is-over main { outline: 3px dashed #e0703a; outline-offset: -16px; }
+  a { color: inherit; }
+  footer { margin-top: 14px; font-size: 0.85rem; color: #a3a9b8; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main id="ask" hidden>
+  <h1>Quake</h1>
+  <p id="what"></p>
+  <label><span id="choose"></span><input id="files" type="file" accept=".pak" multiple></label>
+  <p id="status" role="status"></p>
+  <button id="play" hidden></button>
+  <footer>
+    <p id="free"></p>
+    <p><span id="open"></span> <a href="https://github.com/wasm-gaming/qwasm">github.com/wasm-gaming/qwasm</a></p>
+  </footer>
+</main>
+<div id="app" hidden></div>
+<script type="module">
+import { mount } from './qwasm/app/app.js';
+import { createInput, resolveLocale, uiTokensCss } from './qwasm/engine-specs.js';
+
+const locale = resolveLocale();
+document.documentElement.lang = locale;
+const TEXT = {
+  en: {
+    free: 'No Quake? <a>LibreQuake</a> is free: download full.zip, unzip it and choose the files in its id1 folder.',
+    open: 'Free software, GPL-2.0-or-later:',
+    what: 'Choose your pak0.pak and, if you have the full game, pak1.pak too. They stay in this browser: nothing is uploaded.',
+    choose: 'Choose files', play: 'Play', ready: 'Ready: {files}', needs: 'pak0.pak is missing.', wrong: '{file} is not a pak0.pak or pak1.pak file.',
+  },
+  es: {
+    free: '¿No tienes Quake? <a>LibreQuake</a> es libre: descarga full.zip, descomprímelo y elige los archivos de su carpeta id1.',
+    open: 'Software libre, GPL-2.0-or-later:',
+    what: 'Elige tu pak0.pak y, si tienes el juego completo, también pak1.pak. Se quedan en este navegador: no se sube nada.',
+    choose: 'Elegir archivos', play: 'Jugar', ready: 'Listos: {files}', needs: 'Falta pak0.pak.', wrong: '{file} no es un archivo pak0.pak o pak1.pak.',
+  },
+}[locale];
+const $ = (id) => document.getElementById(id);
+const style = document.createElement('style');
+style.textContent = uiTokensCss();
+document.head.append(style);
+$('free').innerHTML = TEXT.free;
+$('free').querySelector('a').href = 'https://github.com/lavenderdotpet/LibreQuake/releases';
+for (const id of ['what', 'choose', 'play', 'open']) $(id).textContent = TEXT[id];
+
+const NAMES = ['pak0.pak', 'pak1.pak'];
+const folder = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('qwasm-demo', { create: true });
+const stored = async (name) => {
+  try {
+    const file = await (await (await folder()).getFileHandle(name)).getFile();
+    return file.size ? file : null;
+  } catch {
+    return null;
+  }
+};
+
+async function add(files) {
+  const names = files.map((file) => file.name.toLowerCase());
+  for (const file of files) {
+    const name = file.name.toLowerCase();
+    const magic = await file.slice(0, 4).text();
+    if (!NAMES.includes(name) || magic !== 'PACK') return ($('status').textContent = TEXT.wrong.replace('{file}', file.name));
+  }
+  // Another pak0 is another game: a pak1 that did not come with it is the old one's.
+  if (names.includes('pak0.pak') && !names.includes('pak1.pak')) await (await folder()).removeEntry('pak1.pak').catch(() => {});
+  for (const file of files) {
+    const name = file.name.toLowerCase();
+    const writable = await (await (await folder()).getFileHandle(name, { create: true })).createWritable();
+    await writable.write(file);
+    await writable.close();
+  }
+  navigator.storage.persist?.();
+  await refresh();
+}
+
+async function refresh() {
+  const there = [];
+  for (const name of NAMES) if (await stored(name)) there.push(name);
+  $('play').hidden = !there.includes('pak0.pak');
+  $('status').textContent = there.length === 0 ? '' : there.includes('pak0.pak') ? TEXT.ready.replace('{files}', there.join(', ')) : TEXT.needs;
+  return there;
+}
+
+async function play() {
+  const there = await refresh();
+  $('ask').hidden = true;
+  $('app').hidden = false;
+  const read = (name) => async () => new Uint8Array(await (await stored(name)).arrayBuffer());
+  await mount($('app'), {
+    game: { slug: 'quake', title: 'Quake' },
+    storage: { namespace: 'quake' },
+    assets: Object.fromEntries(there.map((name) => [name.slice(0, 4), read(name)])),
+    input: createInput(),
+    locale,
+    // One engine per page: the next one needs a new page.
+    exit: () => location.replace('?files'),
+  });
+}
+
+$('files').onchange = (event) => add([...event.target.files]);
+$('play').onclick = play;
+addEventListener('dragover', (event) => { event.preventDefault(); document.body.classList.add('is-over'); });
+addEventListener('dragleave', () => document.body.classList.remove('is-over'));
+addEventListener('drop', (event) => {
+  event.preventDefault();
+  document.body.classList.remove('is-over');
+  if (!$('ask').hidden) add([...event.dataTransfer.files]);
+});
+
+if ((await refresh()).includes('pak0.pak') && !location.search) await play();
+else $('ask').hidden = false;
+</script>
+</body>
+</html>
