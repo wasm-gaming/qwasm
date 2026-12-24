@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wasm-gaming <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:27:37 +0000
+Subject: [PATCH] Hand persistence, start and exit to the page
+
+The files under /qwasm are the page's to keep: no IndexedDB sync, only a call when they change. The engine is an ES module without embedded data or shell, started by the page, and it says when it quits or fails.
+---
+ WinQuake/Makefile.emscripten | 13 ++++---
+ WinQuake/host.c              |  5 ---
+ WinQuake/quakedef.h          |  2 +
+ WinQuake/sys_sdl.c           | 71 +++++-------------------------------
+ 4 files changed, 19 insertions(+), 72 deletions(-)
+
+diff --git a/WinQuake/Makefile.emscripten b/WinQuake/Makefile.emscripten
+index 0bdbeb6..45ec0e2 100644
+--- a/WinQuake/Makefile.emscripten
++++ b/WinQuake/Makefile.emscripten
+@@ -5,9 +5,10 @@
+ CC := emcc
+ CFLAGS := -O3 -ffast-math -funroll-loops -fomit-frame-pointer -Wall -Wextra -Wno-implicit-function-declaration \
+ 	-Wno-unused-parameter -Wno-missing-field-initializers -Wno-sign-compare -Wno-pointer-sign -sUSE_SDL=2 -DSDL
+-LDFLAGS := -O3 -sUSE_SDL=2 -sINITIAL_MEMORY=64MB -sTOTAL_STACK=2MB -sALLOW_MEMORY_GROWTH --preload-file=id1 \
+-	--shell-file shell.html -lidbfs.js
+-TARGET := index.html
++LDFLAGS := -O3 -sUSE_SDL=2 -sINITIAL_MEMORY=192MB -sSTACK_SIZE=2MB -sALLOW_MEMORY_GROWTH \
++	-sGROWABLE_ARRAYBUFFERS=0 -sMODULARIZE -sEXPORT_ES6 -sEXPORT_NAME=createQuake -sENVIRONMENT=web \
++	-sINVOKE_RUN=0 -sFORCE_FILESYSTEM -sEXPORTED_RUNTIME_METHODS=FS,callMain,ccall
++TARGET := qwasm.js
+ 
+ # C source files
+ SRCS := \
+@@ -103,7 +104,9 @@ SRCS += \
+ cd_null.c \
+ snd_sdl.c \
+ sys_sdl.c \
+-vid_sdl.c
++vid_sdl.c \
++web_bridge.c \
++web_gamepad.c
+ 
+ OBJS := $(SRCS:.c=.o)
+ 
+@@ -121,4 +124,4 @@ $(TARGET): $(OBJS)
+ 
+ # Remove object files and executable upon request
+ clean:
+-	rm -f $(OBJS) $(TARGET) index.data index.js index.wasm
++	rm -f $(OBJS) $(TARGET) qwasm.wasm
+diff --git a/WinQuake/host.c b/WinQuake/host.c
+index e8ac34d..15a9a1f 100644
+--- a/WinQuake/host.c
++++ b/WinQuake/host.c
+@@ -949,11 +949,6 @@ void Host_Shutdown(void)
+ 	isdown = true;
+ 
+ #ifdef __EMSCRIPTEN__
+-	EM_ASM(
+-		if (typeof Module.showConsole === 'function')
+-			Module.showConsole();
+-	);
+-
+ 	// Don't come back to the main loop after exiting.  Emscripten's runtime
+ 	// stays active, so saves in progress should still complete.
+ 	emscripten_cancel_main_loop();
+diff --git a/WinQuake/quakedef.h b/WinQuake/quakedef.h
+index b5f0226..dcc2ae1 100644
+--- a/WinQuake/quakedef.h
++++ b/WinQuake/quakedef.h
+@@ -346,6 +346,8 @@ void Chase_Update (void);
+ 
+ 	qboolean SV_RecursiveHullCheck (hull_t *hull, int num, float p1f, float p2f, vec3_t p1, vec3_t p2, trace_t *trace);
+ 	void wasm_sync_fs(void);
++	void wasm_notify_quit(void);
++	void wasm_notify_fatal(char *message);
+ 	void wasm_capture_mouse(void);
+ 	void main_loop(void);
+ 
+diff --git a/WinQuake/sys_sdl.c b/WinQuake/sys_sdl.c
+index b9021e8..7cce65f 100644
+--- a/WinQuake/sys_sdl.c
++++ b/WinQuake/sys_sdl.c
+@@ -41,7 +41,6 @@ extern int vcrFile;
+ extern int recording;
+ static int frame;
+ #ifdef __EMSCRIPTEN__
+-static qboolean restore_busy;
+ #endif
+ 
+ // =======================================================================
+@@ -68,6 +67,9 @@ void Sys_Printf (char *fmt, ...)
+ void Sys_Quit (void)
+ {
+     Host_Shutdown();
++#ifdef __EMSCRIPTEN__
++    wasm_notify_quit();
++#endif
+     exit(0);
+ }
+ 
+@@ -115,6 +117,9 @@ void Sys_Error (char *error, ...)
+ 	fprintf(stdout, "Error: %s\n", string);
+ 
+ 	Host_Shutdown ();
++#ifdef __EMSCRIPTEN__
++	wasm_notify_fatal(string);
++#endif
+ 	exit (1);
+ 
+ } 
+@@ -392,47 +397,6 @@ void moncontrol(int x)
+ }
+ 
+ #ifdef __EMSCRIPTEN__
+-EM_JS(int, wasm_restore_busy, (), {
+-	return Module.restore_busy;
+-});
+-
+-void wasm_init_fs(void)
+-{
+-	// Sync from IDBFS in the background
+-	EM_ASM(
+-		Module.restore_busy = 1;
+-#ifdef WASM_SAVE_PAKS
+-		FS.mkdir("/id1");
+-		FS.mount(IDBFS, {}, "/id1");
+-#endif
+-		FS.mkdir("/qwasm");
+-		FS.mount(IDBFS, {}, "/qwasm");
+-		console.info("Loading data...");
+-		FS.syncfs(true, function (err) {
+-			if (err)
+-				console.warn("Failed to load data: " + err);
+-			else
+-				console.info("Data loaded.");
+-
+-			Module.restore_busy = 0;
+-		});
+-	);
+-}
+-
+-void wasm_sync_fs(void)
+-{
+-	// Sync to IDBFS in the background
+-	EM_ASM(
+-		console.info("Saving data...");
+-		FS.syncfs(function (err) {
+-			if (err)
+-				console.warn("Failed to save data: " + err);
+-			else
+-				console.info("Data saved.");
+-		});
+-	);
+-}
+-
+ void wasm_capture_mouse(void)
+ {
+ 	// Ensure the pointer is captured in the canvas
+@@ -449,7 +413,8 @@ int main (int c, char **v)
+ 	int pnum;
+ 
+ #ifdef __EMSCRIPTEN__
+-	wasm_init_fs();
++	// Where games and settings are written; the page fills it before starting
++	mkdir("/qwasm", 0777);
+ #endif
+ 
+ 	moncontrol(0);
+@@ -460,7 +425,7 @@ int main (int c, char **v)
+     COM_InitArgv(c, v);
+     parms.argc = com_argc;
+     parms.argv = com_argv;
+-    parms.memsize = 16*1024*1024;
++    parms.memsize = 128*1024*1024;  // Today's maps do not fit in 16 MB
+ 
+     // Support for -mem and -heapsize parameters
+     if ((pnum = COM_CheckParm("-mem")))
+@@ -498,7 +463,6 @@ int main (int c, char **v)
+     oldtime = Sys_FloatTime () - 0.1;
+ 
+ #ifdef __EMSCRIPTEN__
+-    restore_busy = true;
+ #ifdef WASM_BENCHMARK
+     emscripten_set_main_loop_timing(EM_TIMING_SETIMMEDIATE, 0);
+ #endif  // WASM_BENCHMARK
+@@ -511,23 +475,6 @@ int main (int c, char **v)
+ 
+ void main_loop(void)
+ {
+-#ifdef __EMSCRIPTEN__
+-        if (restore_busy) {
+-            // Call JavaScript code to check restore status
+-            if (wasm_restore_busy())
+-                return;
+-
+-            restore_busy = false;
+-
+-            EM_ASM(
+-                if (typeof Module.hideConsole === 'function')
+-                    Module.hideConsole();
+-            );
+-
+-            wasm_capture_mouse();
+-        }
+-#endif
+-
+         // find time spent rendering last frame
+         newtime = Sys_FloatTime ();
+         time = newtime - oldtime;

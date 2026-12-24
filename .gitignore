@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build workspace and output
+.tmp/
+dist/
+*.tsbuildinfo
+
+# Game data: never committed, the player brings it
+*.pak
+*.PAK
+
+# OS / editor
+.DS_Store
+.vscode/

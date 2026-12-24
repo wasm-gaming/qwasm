@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: wasm-gaming <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 13:29:33 +0000
+Subject: [PATCH] Gamepad hooks
+
+Where the engine calls web_gamepad.c, and whether the menu is asking to quit.
+---
+ WinQuake/menu.c     |  5 +++++
+ WinQuake/menu.h     |  3 +--
+ WinQuake/quakedef.h |  3 +++
+ WinQuake/vid_sdl.c  | 13 ++++++++++++-
+ 4 files changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/WinQuake/menu.c b/WinQuake/menu.c
+index 30b09b4..aaaad3f 100644
+--- a/WinQuake/menu.c
++++ b/WinQuake/menu.c
+@@ -1649,6 +1649,11 @@ void M_Menu_Quit_f (void)
+ }
+ 
+ 
++qboolean M_IsAskingToQuit (void)
++{
++	return m_state == m_quit;
++}
++
+ void M_Quit_Key (int key)
+ {
+ 	switch (key)
+diff --git a/WinQuake/menu.h b/WinQuake/menu.h
+index 616de3f..0ad9595 100644
+--- a/WinQuake/menu.h
++++ b/WinQuake/menu.h
+@@ -34,5 +34,4 @@ void M_Init (void);
+ void M_Keydown (int key);
+ void M_Draw (void);
+ void M_ToggleMenu_f (void);
+-
+-
++qboolean M_IsAskingToQuit (void);
+diff --git a/WinQuake/quakedef.h b/WinQuake/quakedef.h
+index dcc2ae1..7963591 100644
+--- a/WinQuake/quakedef.h
++++ b/WinQuake/quakedef.h
+@@ -346,6 +346,9 @@ void Chase_Update (void);
+ 
+ 	qboolean SV_RecursiveHullCheck (hull_t *hull, int num, float p1f, float p2f, vec3_t p1, vec3_t p2, trace_t *trace);
+ 	void wasm_sync_fs(void);
++	void IN_GamepadInit(void);
++	void IN_GamepadCommands(void);
++	void IN_GamepadMove(usercmd_t *cmd);
+ 	void wasm_notify_quit(void);
+ 	void wasm_notify_fatal(char *message);
+ 	void wasm_capture_mouse(void);
+diff --git a/WinQuake/vid_sdl.c b/WinQuake/vid_sdl.c
+index 784e663..ff02c1c 100644
+--- a/WinQuake/vid_sdl.c
++++ b/WinQuake/vid_sdl.c
+@@ -742,6 +742,9 @@ void Sys_SendKeyEvents(void)
+ 
+ void IN_Init (void)
+ {
++#ifdef __EMSCRIPTEN__
++    IN_GamepadInit();
++#endif
+     if ( COM_CheckParm ("-nomouse") )
+         return;
+     mouse_x = mouse_y = 0.0;
+@@ -757,7 +760,11 @@ void IN_Commands (void)
+ {
+     int i;
+     int mouse_buttonstate;
+-   
++
++#ifdef __EMSCRIPTEN__
++    IN_GamepadCommands();
++#endif
++
+     if (!mouse_avail) return;
+    
+     i = SDL_GetMouseState(NULL, NULL);
+@@ -775,6 +782,10 @@ void IN_Commands (void)
+ 
+ void IN_Move (usercmd_t *cmd)
+ {
++#ifdef __EMSCRIPTEN__
++    IN_GamepadMove(cmd);
++#endif
++
+     if (!mouse_avail)
+         return;
+    
