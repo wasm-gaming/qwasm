@@ -52,6 +52,8 @@ static int		sent[PAD_BUTTONS];		// the key each held button was sent as, 0 if no
 static double	repeat_at[PAD_BUTTONS];
 static qboolean	start_with_select;
 
+static float	touch_side, touch_forward;	// -1 to 1, until told otherwise
+
 void IN_GamepadInit (void)
 {
 	Cvar_RegisterVariable (&joy_enable);
@@ -198,6 +200,32 @@ static void Stick (float x, float y, float *outx, float *outy)
 	*outy = y * scale;
 }
 
+// The page's own controls, on a touch screen: there is no stick to read, it says where it is.
+EMSCRIPTEN_KEEPALIVE void web_move (float side, float forward)
+{
+	touch_side = side;
+	touch_forward = forward;
+}
+
+static void ClampPitch (void)
+{
+	if (cl.viewangles[PITCH] > 80)
+		cl.viewangles[PITCH] = 80;
+	if (cl.viewangles[PITCH] < -70)
+		cl.viewangles[PITCH] = -70;
+}
+
+// Turns the view by these degrees, right and down, as moving the mouse does.
+EMSCRIPTEN_KEEPALIVE void web_look (float right, float down)
+{
+	if (!host_initialized || key_dest != key_game || cl.intermission)
+		return;
+	V_StopPitchDrift ();
+	cl.viewangles[YAW] = anglemod (cl.viewangles[YAW] - right);
+	cl.viewangles[PITCH] += down;
+	ClampPitch ();
+}
+
 /*
 ===================
 IN_GamepadMove
@@ -216,6 +244,8 @@ void IN_GamepadMove (usercmd_t *cmd)
 	Stick (axes[0], axes[1], &x, &y);
 	cmd->sidemove += 400 * x;
 	cmd->forwardmove -= 400 * y;
+	cmd->sidemove += 400 * touch_side;
+	cmd->forwardmove += 400 * touch_forward;
 
 	Stick (axes[2], axes[3], &x, &y);
 	if (!x && !y)
@@ -227,8 +257,5 @@ void IN_GamepadMove (usercmd_t *cmd)
 	V_StopPitchDrift ();
 	cl.viewangles[YAW] -= x * fabs (x) * joy_yawspeed.value * host_frametime;
 	cl.viewangles[PITCH] += y * fabs (y) * joy_pitchspeed.value * host_frametime;
-	if (cl.viewangles[PITCH] > 80)
-		cl.viewangles[PITCH] = 80;
-	if (cl.viewangles[PITCH] < -70)
-		cl.viewangles[PITCH] = -70;
+	ClampPitch ();
 }

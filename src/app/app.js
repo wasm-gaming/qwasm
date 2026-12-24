@@ -7,12 +7,15 @@
 // - Leaving, or hiding the page, keeps the player's place in a slot of its own (`auto`).
 // - In game, Select + Start or Escape opens the pause menu, and so does losing the mouse:
 //   while the game has it, the browser keeps the first Escape for itself.
+// - By touch the game has its own controls (touch.js); in the menus everything is tapped, the
+//   hints are buttons, and a long press on a saved game deletes it.
 //
 // Every screen is HTML with `data-id` on what can be focused, and `actions[id]` for what it
 // does; directions go to the nearest element (nextFocus). Plain JS and DOM: it ships next to
 // the SDK and imports nothing else.
 
 import QwasmSDK, { QWASM_CONTROLS, QWASM_SPEC, quakeKey, readSaves, removeSave } from '../qwasm.sdk.js';
+import { createTouchControls } from './touch.js';
 import {
   SHARED_SETTINGS,
   controlsModel,
@@ -41,6 +44,7 @@ const SLOTS = Array.from({ length: 12 }, (_, i) => `s${i}`);
 const SAME_ESCAPE_MS = 300;
 /** Time for the mouse to be captured before the player is told to click. */
 const CAPTURE_MS = 1500;
+const LONG_PRESS_MS = 500;
 
 /** The app's words, in English and Spanish (engine-specs UX.md, "Languages"). */
 const STRINGS = {
@@ -89,7 +93,7 @@ const STRINGS = {
   playHint: { en: 'go on playing', es: 'seguir jugando' },
   deleteHint: { en: 'delete', es: 'borrar' },
   clickToAim: { en: 'Click to aim with the mouse', es: 'Haz clic para apuntar con el ratón' },
-  needsPad: { en: 'Quake needs a keyboard and a mouse, or a gamepad.', es: 'Quake necesita teclado y ratón, o un mando.' },
+  needsPad: { en: 'Quake needs a keyboard and a mouse, a gamepad, or a touch screen.', es: 'Quake necesita teclado y ratón, un mando, o una pantalla táctil.' },
   badKey: { en: 'Quake cannot use that key', es: 'Quake no puede usar esa tecla' },
 };
 
@@ -135,12 +139,19 @@ export async function mount(target, host) {
   const toastBox = document.createElement('p');
   toastBox.className = 'qw-toast';
   toastBox.hidden = true;
-  root.append(stage, backdrop, overlay, toastBox);
+  let play = null;
+  root.append(stage, backdrop);
+  const touch = createTouchControls(root, {
+    play: () => play,
+    labels: { ...Object.fromEntries(QWASM_CONTROLS.map(({ id, label }) => [id, label[locale] ?? label.en])), pause: t('paused') },
+    onPause: () => onAction('menu'),
+    onUse: (inUse) => play?.useMouse(!inUse),
+  });
+  root.append(overlay, toastBox);
   target.append(root);
 
   /** loading | start | pause | skill | saves | confirm | settings | game | error */
   let screen = 'loading';
-  let play = null;
   let saves = [];
   let leaving = false;
   let destroyed = false;
@@ -232,6 +243,7 @@ export async function mount(target, host) {
     back = onBack;
     overlay.innerHTML = html();
     setFocus(focus ?? remembered.get(name));
+    touch.setPlaying(name === 'game');
     wake.setActive(name === 'game' && setting('keepScreenOn') !== false);
   };
 
@@ -252,7 +264,7 @@ export async function mount(target, host) {
     </section>`);
   };
 
-  const canPlayHere = () => matchMedia('(any-pointer: fine)').matches || [...(navigator.getGamepads?.() ?? [])].some(Boolean);
+  const canPlayHere = () => touch.inUse || matchMedia('(any-pointer: fine), (any-pointer: coarse)').matches || [...(navigator.getGamepads?.() ?? [])].some(Boolean);
 
   const showStart = async ({ focus } = {}) => {
     await readAll();
@@ -386,6 +398,7 @@ export async function mount(target, host) {
         .start(load !== undefined ? { load } : { skill });
       if (destroyed) return void (await started.destroy());
       play = started;
+      play.useMouse(!touch.inUse);
       if (Object.keys(saved.controls).length) play.setControls(toQuakeControls(saved.controls));
       applyShared();
       enterGame();
@@ -399,8 +412,9 @@ export async function mount(target, host) {
     show('game', () => '');
     host.input.suspend();
     play.resume(OWNER);
-    play.capturePointer();
     clearTimeout(captureTimer);
+    if (touch.inUse) return;
+    play.capturePointer();
     captureTimer = setTimeout(() => {
       const pads = [...(navigator.getGamepads?.() ?? [])].some(Boolean);
       if (screen === 'game' && !play?.pointerCaptured && !pads && matchMedia('(any-pointer: fine)').matches) toast(t('clickToAim'), 4000);
@@ -428,7 +442,8 @@ export async function mount(target, host) {
       { id: 'load', label: t('load'), disabled: play.listSaves().length === 0, run: () => showSaves('load', showPause) },
       { id: 'new', label: t('newGame'), run: () => showSkill(showPause) },
       { id: 'settings', label: t('settings'), run: () => openSettings(showPause) },
-      { id: 'fullscreen', label: t('fullscreen'), hint: t('fullscreenHint', { key: isMac() ? 'Cmd+Enter' : 'Alt+Enter' }), run: () => fullscreen.toggle() },
+      // an iPhone's browser has none
+      ...(root.requestFullscreen ? [{ id: 'fullscreen', label: t('fullscreen'), hint: touch.inUse ? '' : t('fullscreenHint', { key: isMac() ? 'Cmd+Enter' : 'Alt+Enter' }), run: () => fullscreen.toggle() }] : []),
       { id: 'exit', label: t('exit'), hint: canSave ? t('exitHint') : '', run: leave },
     ], { foot: hints(['A', t('chooseHint'), 'accept'], ['B', t('playHint'), 'back']) }), {
       focus: focus ?? remembered.get('pause') ?? 'continue',
@@ -586,6 +601,7 @@ export async function mount(target, host) {
   let lastPointer = '';
   const onPointer = (event) => {
     if (screen === 'settings') return;
+    if (event.type === 'click' && longPressed) return void (longPressed = false);
     const hint = event.target.closest('[data-act]');
     if (hint && event.type === 'click') return onAction(hint.dataset.act);
     const el = event.target.closest('[data-id]:not([disabled])');
@@ -600,6 +616,38 @@ export async function mount(target, host) {
     lastPointer = at;
     if (el.dataset.id !== focusId) setFocus(el.dataset.id);
   };
+  // By touch, a tap on a saved game plays it: a long press is what `more` does.
+  let longPressed = false;
+  let held = null;
+  const endPress = () => {
+    clearTimeout(held?.timer);
+    held = null;
+  };
+  const onPressDown = (event) => {
+    endPress();
+    longPressed = false;
+    const id = event.target.closest('[data-id]')?.dataset.id;
+    if (event.pointerType === 'mouse' || !extras[id]) return;
+    held = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: setTimeout(() => {
+        held = null;
+        if (!extras[id]) return;
+        longPressed = true;
+        setFocus(id);
+        onAction('more');
+      }, LONG_PRESS_MS),
+    };
+  };
+  const onPressMove = (event) => {
+    if (held && Math.hypot(event.clientX - held.x, event.clientY - held.y) > 12) endPress();
+  };
+  overlay.addEventListener('pointerdown', onPressDown);
+  overlay.addEventListener('pointermove', onPressMove);
+  overlay.addEventListener('pointerup', endPress);
+  overlay.addEventListener('pointercancel', endPress);
+
   const noMenu = (event) => event.preventDefault();
   overlay.addEventListener('click', onPointer);
   overlay.addEventListener('pointermove', onPointer);
@@ -614,7 +662,9 @@ export async function mount(target, host) {
       clearTimeout(toastTimer);
       clearTimeout(captureTimer);
       document.removeEventListener('visibilitychange', onVisibility);
+      endPress();
       closeSettings();
+      touch.destroy();
       await keepPlace();
       await play?.destroy().catch(() => {});
       play = null;

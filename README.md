@@ -9,6 +9,7 @@ plus the changes in `patches/` and the C files in `engine/`:
 - true widescreen, and a picture that changes size while playing, up to 2040x1536;
 - the status bar, the menus and the console scaled with the resolution;
 - gamepads, in game and in the menus;
+- what a page needs to draw touch controls: walking in analog and turning the view;
 - saved games fixed for data with long texts (LibreQuake), and kept by the page;
 - keys read by position in game, so that WASD works on any keyboard layout;
 - room for larger levels: 33 of LibreQuake 0.09's 39 load. The others are for newer engines.
@@ -35,6 +36,7 @@ const play = await new QwasmSDK({ config: { aspect: '16:9' } })
 | Session | `pause(owner)`, `resume(owner)`, `status`, `levels`, `destroy()` |
 | Saves | `save(slot)` (also while paused), `load(slot)`, `listSaves()`, `deleteSave(slot)`; before starting, `readSaves(namespace)` and `removeSave(namespace, slot)` |
 | Controls | `setControls({ keys, buttons })`, with the ids of `QWASM_CONTROLS` |
+| Touch | for controls of your own: `move(right, forward)`, `look(right, down)`, `press(control, down)`, and `useMouse(false)` |
 | Mouse | captured by a click, or `capturePointer()`; Escape lets it go |
 | Picture | `snapshot()`, a small JPEG; each save has its own, and its date |
 | Events | the contract's, and `saves`, `settings`, `pointer`, `quit` |
@@ -46,7 +48,7 @@ a player changes in Quake's own Options menu arrive with the `settings` event.
 ### The app
 
 `@wasm-gaming/qwasm/app` is the whole game with its menus, for a launcher: start screen with the
-saved games, pause menu, settings with remapping, fullscreen, in English and Spanish. It implements
+saved games, pause menu, settings with remapping, fullscreen, touch controls, in English and Spanish. It implements
 `EngineApp` of `@wasm-gaming/engine-specs`: `mount(target, host)`. Leaving the game, or hiding the
 page, keeps the player's place in the slot `auto`. `src/demo/index.html` is the smallest host.
 

@@ -29,6 +29,7 @@ See the GNU General Public License for more details.
 void Host_WriteConfiguration (void);	// host.c
 
 static int is_paused;
+static int uses_mouse = true;
 
 // While paused nothing draws: what changes the picture has to ask for it.
 static void Redraw (void)
@@ -129,10 +130,20 @@ EMSCRIPTEN_KEEPALIVE void web_pause (int paused)
 	else
 	{
 		SDL_FlushEvents (SDL_KEYDOWN, SDL_MOUSEWHEEL);
-		SDL_SetRelativeMouseMode (SDL_TRUE);
+		SDL_SetRelativeMouseMode (uses_mouse ? SDL_TRUE : SDL_FALSE);
 		SDL_PauseAudio (0);
 		emscripten_resume_main_loop ();
 	}
+}
+
+// Whether to ask the browser for the mouse, which by touch would only get in the way.
+EMSCRIPTEN_KEEPALIVE void web_use_mouse (int yes)
+{
+	if (!host_initialized || yes == uses_mouse)
+		return;
+	uses_mouse = yes;
+	if (!is_paused)
+		SDL_SetRelativeMouseMode (yes ? SDL_TRUE : SDL_FALSE);
 }
 
 #define STATUS_IN_GAME	1	// a level is running and the player is in it

@@ -9,8 +9,8 @@
      and mounts the app. Serve the folder over http(s): modules do not load from file://. -->
 <style>
   :root { color-scheme: dark; }
-  html, body { margin: 0; height: 100%; background: #0b0908; color: #f4f6fb; font: 500 1rem/1.5 system-ui, sans-serif; }
-  #app { position: fixed; inset: 0; }
+  html, body { margin: 0; height: 100%; overscroll-behavior: none; background: #0b0908; color: #f4f6fb; font: 500 1rem/1.5 system-ui, sans-serif; }
+  #app { position: fixed; inset: 0; touch-action: manipulation; }
   main { min-height: 100%; box-sizing: border-box; display: grid; place-content: center; justify-items: start; gap: 14px; padding: 24px; max-width: 560px; margin: auto; }
   h1 { margin: 0; font-size: 1.8rem; line-height: 1.2; }
   p { margin: 0; color: #a3a9b8; }
@@ -119,6 +119,8 @@ async function play() {
   });
 }
 
+// Phones do not know what a .pak is, and grey it out: there, any file can be chosen.
+if (matchMedia('(pointer: coarse)').matches) $('files').removeAttribute('accept');
 $('files').onchange = (event) => add([...event.target.files]);
 $('play').onclick = play;
 addEventListener('dragover', (event) => { event.preventDefault(); document.body.classList.add('is-over'); });
