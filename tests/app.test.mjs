@@ -249,6 +249,15 @@ describe('app', { concurrency: 3 }, () => {
     await on(page, 'start');
     await page.reload();
     await on(page, 'start');
+    // another pak0 on its own replaces both
+    await page.goto(`${site.url}index.html?files`);
+    await page.locator('#status', { hasText: 'pak0.pak, pak1.pak' }).waitFor();
+    await page.locator('#files').setInputFiles(dataFile('pak0.pak'));
+    await page.waitForFunction(() => /pak0\.pak$/.test(document.getElementById('status').textContent));
+    await page.locator('#files').setInputFiles(dataFile('pak1.pak'));
+    await page.locator('#status', { hasText: 'pak0.pak, pak1.pak' }).waitFor();
+    await page.locator('#play').click();
+    await on(page, 'start');
     await page.locator('[data-id=new]').click();
     await page.locator('[data-id=skill1]').click();
     await on(page, 'game');

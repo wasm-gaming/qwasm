@@ -26,7 +26,7 @@ build-sdk: node_modules ## The SDK: TypeScript -> dist/qwasm/ (no WASM)
 	# loads from any static server, with no bundler and no import map.
 	cp $(SPECS)/dist/engine-specs.js dist/qwasm/engine-specs.js
 	node scripts/localize-specs.mjs dist/qwasm
-	cp LICENSE dist/qwasm/
+	cp LICENSE THIRD_PARTY_NOTICES.md dist/qwasm/
 	# The app: plain JS and CSS, which imports the SDK next to it
 	mkdir -p dist/qwasm/app
 	cp src/app/app.js src/app/app.css dist/qwasm/app/

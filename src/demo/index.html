@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>qwasm</title>
+<title>Quake in the browser</title>
+<link rel="icon" href="data:,">
 <!-- The smallest host of Quake's app: it asks for the PAK files, keeps them in this browser (OPFS)
      and mounts the app. Serve the folder over http(s): modules do not load from file://. -->
 <style>
@@ -18,6 +19,8 @@
   button { background: #2a2320; color: inherit; }
   input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   body.is-over main { outline: 3px dashed #e0703a; outline-offset: -16px; }
+  a { color: inherit; }
+  footer { margin-top: 14px; font-size: 0.85rem; color: #a3a9b8; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -28,6 +31,10 @@
   <label><span id="choose"></span><input id="files" type="file" accept=".pak" multiple></label>
   <p id="status" role="status"></p>
   <button id="play" hidden></button>
+  <footer>
+    <p id="free"></p>
+    <p><span id="open"></span> <a href="https://github.com/wasm-gaming/qwasm">github.com/wasm-gaming/qwasm</a></p>
+  </footer>
 </main>
 <div id="app" hidden></div>
 <script type="module">
@@ -38,10 +45,14 @@ const locale = resolveLocale();
 document.documentElement.lang = locale;
 const TEXT = {
   en: {
+    free: 'No Quake? <a>LibreQuake</a> is free: download full.zip, unzip it and choose the files in its id1 folder.',
+    open: 'Free software, GPL-2.0-or-later:',
     what: 'Choose your pak0.pak and, if you have the full game, pak1.pak too. They stay in this browser: nothing is uploaded.',
     choose: 'Choose files', play: 'Play', ready: 'Ready: {files}', needs: 'pak0.pak is missing.', wrong: '{file} is not a pak0.pak or pak1.pak file.',
   },
   es: {
+    free: '¿No tienes Quake? <a>LibreQuake</a> es libre: descarga full.zip, descomprímelo y elige los archivos de su carpeta id1.',
+    open: 'Software libre, GPL-2.0-or-later:',
     what: 'Elige tu pak0.pak y, si tienes el juego completo, también pak1.pak. Se quedan en este navegador: no se sube nada.',
     choose: 'Elegir archivos', play: 'Jugar', ready: 'Listos: {files}', needs: 'Falta pak0.pak.', wrong: '{file} no es un archivo pak0.pak o pak1.pak.',
   },
@@ -50,7 +61,9 @@ const $ = (id) => document.getElementById(id);
 const style = document.createElement('style');
 style.textContent = uiTokensCss();
 document.head.append(style);
-for (const id of ['what', 'choose', 'play']) $(id).textContent = TEXT[id];
+$('free').innerHTML = TEXT.free;
+$('free').querySelector('a').href = 'https://github.com/lavenderdotpet/LibreQuake/releases';
+for (const id of ['what', 'choose', 'play', 'open']) $(id).textContent = TEXT[id];
 
 const NAMES = ['pak0.pak', 'pak1.pak'];
 const folder = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('qwasm-demo', { create: true });
@@ -64,10 +77,16 @@ const stored = async (name) => {
 };
 
 async function add(files) {
+  const names = files.map((file) => file.name.toLowerCase());
   for (const file of files) {
     const name = file.name.toLowerCase();
     const magic = await file.slice(0, 4).text();
     if (!NAMES.includes(name) || magic !== 'PACK') return ($('status').textContent = TEXT.wrong.replace('{file}', file.name));
+  }
+  // Another pak0 is another game: a pak1 that did not come with it is the old one's.
+  if (names.includes('pak0.pak') && !names.includes('pak1.pak')) await (await folder()).removeEntry('pak1.pak').catch(() => {});
+  for (const file of files) {
+    const name = file.name.toLowerCase();
     const writable = await (await (await folder()).getFileHandle(name, { create: true })).createWritable();
     await writable.write(file);
     await writable.close();

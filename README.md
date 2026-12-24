@@ -83,6 +83,12 @@ make test
 The tests run the engine in Chromium (`playwright` must be resolvable) with LibreQuake, or with
 your own data: `QUAKE_DATA=<directory with pak0.pak> make test`.
 
+## Release
+
+`Build` runs all of this on every push, and deploys the demo to GitHub Pages from `main`. `Release`,
+started by hand on `main` with the kind of version bump, publishes to npm and makes a GitHub
+release with `qwasm.tar.gz`, which is what the launcher downloads.
+
 ## Changing a patch
 
 Clone upstream at the revision in `scripts/build.sh`, apply `patches/` with `git am`, amend or add
@@ -90,7 +96,8 @@ commits, and write them back with `git format-patch --zero-commit --no-signature
 
 ## License
 
-GPL-2.0-or-later, as Quake: see [LICENSE](LICENSE).
+GPL-2.0-or-later, as Quake: see [LICENSE](LICENSE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+for what else is in the binary.
 
 ## Working here
 

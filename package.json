@@ -20,8 +20,10 @@
   },
   "files": [
     "dist/qwasm/",
-    "src/",
+    "src/*.ts",
+    "src/app/",
     "README.md",
+    "THIRD_PARTY_NOTICES.md",
     "LICENSE"
   ],
   "comment:scripts": "Build logic lives in the Makefile, not here.",
