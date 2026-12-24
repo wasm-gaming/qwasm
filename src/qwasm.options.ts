@@ -71,8 +71,11 @@ export interface QwasmEvents {
   saves: { files: string[] };
   /** The player changed settings in Quake's own menu; `config()` already has them. */
   settings: Partial<QwasmSettings>;
-  /** The mouse was captured by the game, or let go (Escape does it, by the browser's rule). */
-  pointer: { captured: boolean };
+  /**
+   * The mouse was captured by the game, or let go. `byPlayer`: with Escape, by the browser's
+   * rule, or by going to another window; not by a pause.
+   */
+  pointer: { captured: boolean; byPlayer: boolean };
   /** The player left through Quake's menu: the engine has stopped, `destroy()` it. */
   quit: void;
 }

@@ -72,8 +72,8 @@ test('settings are console variables', () => {
 
 test('the head of a saved game', () => {
   const file = (comment) => new TextEncoder().encode(['5', comment, ...Array(16).fill('0.000000'), '2', 'e1m1', '83.5', ''].join('\n'));
-  assert.deepEqual(parseSave('s0', file('the_Slipgate_Complex__kills:__7/_31____')), {
-    slot: 's0', title: 'the Slipgate Complex', map: 'e1m1', skill: 2, time: 83.5, kills: 7, monsters: 31,
+  assert.deepEqual(parseSave('s0', file('the_Slipgate_Complex__kills:__7/_31____'), new Date(5)), {
+    slot: 's0', title: 'the Slipgate Complex', map: 'e1m1', skill: 2, time: 83.5, kills: 7, monsters: 31, savedAt: new Date(5), thumbnail: null,
   });
   assert.equal(parseSave('s0', new TextEncoder().encode('nonsense')), null);
 });

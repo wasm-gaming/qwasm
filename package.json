@@ -13,6 +13,9 @@
     "./options": {
       "types": "./dist/qwasm/qwasm.options.d.ts",
       "import": "./dist/qwasm/qwasm.options.js"
+    },
+    "./app": {
+      "import": "./dist/qwasm/app/app.js"
     }
   },
   "files": [

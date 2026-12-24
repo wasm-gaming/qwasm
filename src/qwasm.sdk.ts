@@ -52,6 +52,8 @@ const HOME = '/qwasm/id1';
 const CONFIG_FILE = 'config.cfg';
 const FLUSH_INTERVAL_MS = 10_000;
 const RESIZE_DELAY_MS = 100;
+const RELEASE_MS = 1000;
+const SNAPSHOT_WIDTH = 480;
 /** The owner of the pause a hidden page takes on its own. */
 const HIDDEN = 'visibility';
 
@@ -68,6 +70,8 @@ interface QwasmModule {
     readFile(path: string): Uint8Array;
     readdir(path: string): string[];
     unlink(path: string): void;
+    stat(path: string): { mtime: Date };
+    utime(path: string, atime: number, mtime: number): void;
   };
   callMain(args: string[]): void;
   ccall(name: string, returns: string | null, types: string[], args: unknown[]): unknown;
@@ -87,6 +91,9 @@ export interface QwasmSave {
   time: number;
   kills: number;
   monsters: number;
+  savedAt: Date;
+  /** The game as it was saved, a JPEG. */
+  thumbnail: Blob | null;
 }
 
 /** What Quake is doing. */
@@ -185,7 +192,7 @@ function checkName(kind: string, name: string): string {
 }
 
 /** What a `.sav` file says of itself, or `null` if it is not one. */
-export function parseSave(slot: string, bytes: Uint8Array): QwasmSave | null {
+export function parseSave(slot: string, bytes: Uint8Array, savedAt = new Date(), thumbnail: Blob | null = null): QwasmSave | null {
   // version, comment, 16 spawn parameters, skill, map, time; Quake's text is one byte a character
   const head = Array.from(bytes.subarray(0, 1024), (c) => String.fromCharCode(c)).join('').split('\n');
   const comment = /^(.{22})kills:_*(\d+)\/_*(\d+)/.exec(head[1] ?? '');
@@ -198,6 +205,8 @@ export function parseSave(slot: string, bytes: Uint8Array): QwasmSave | null {
     time: Number(head[20]),
     kills: Number(comment[2]),
     monsters: Number(comment[3]),
+    savedAt,
+    thumbnail,
   };
 }
 
@@ -208,8 +217,11 @@ export async function readSaves(namespace?: string): Promise<QwasmSave[]> {
   const dir = await opfsDir(storagePath(ENGINE_ID, namespace).path, false);
   const saves: QwasmSave[] = [];
   if (dir) {
-    for (const [name, bytes] of await readFiles(dir)) {
-      const save = name.endsWith('.sav') ? parseSave(name.slice(0, -4), bytes) : null;
+    const files = await readFiles(dir);
+    for (const [name, { bytes, date }] of files) {
+      if (!name.endsWith('.sav')) continue;
+      const slot = name.slice(0, -4);
+      const save = parseSave(slot, bytes, date, toPicture(files.get(`${slot}.jpg`)));
       if (save) saves.push(save);
     }
   }
@@ -219,19 +231,28 @@ export async function readSaves(namespace?: string): Promise<QwasmSave[]> {
 /** Deletes a saved game of a namespace. For a running engine, use `play.deleteSave`. */
 export async function removeSave(namespace: string | undefined, slot: string): Promise<void> {
   const dir = await opfsDir(storagePath(ENGINE_ID, namespace).path, false);
-  await dir?.removeEntry(`${checkName('slot', slot)}.sav`).catch(() => {});
+  checkName('slot', slot);
+  for (const name of [`${slot}.sav`, `${slot}.jpg`]) await dir?.removeEntry(name).catch(() => {});
 }
 
+/** The files Quake writes that are kept. */
 const isKept = (name: string): boolean => name === CONFIG_FILE || name.endsWith('.sav');
 
-async function readFiles(dir: FileSystemDirectoryHandle): Promise<Map<string, Uint8Array>> {
-  const files = new Map<string, Uint8Array>();
+interface StoredFile {
+  bytes: Uint8Array<ArrayBuffer>;
+  date: Date;
+}
+
+const toPicture = (file: StoredFile | undefined): Blob | null => (file ? new Blob([file.bytes], { type: 'image/jpeg' }) : null);
+
+async function readFiles(dir: FileSystemDirectoryHandle): Promise<Map<string, StoredFile>> {
+  const files = new Map<string, StoredFile>();
   // `entries()` is in every browser with OPFS, not in TypeScript's DOM library
   const entries = (dir as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries();
   for await (const [name, handle] of entries) {
-    if (handle.kind !== 'file' || !isKept(name)) continue;
+    if (handle.kind !== 'file' || !(isKept(name) || name.endsWith('.jpg'))) continue;
     const file = await (handle as FileSystemFileHandle).getFile();
-    if (file.size) files.set(name, new Uint8Array(await file.arrayBuffer()));
+    if (file.size) files.set(name, { bytes: new Uint8Array(await file.arrayBuffer()), date: new Date(file.lastModified) });
   }
   return files;
 }
@@ -274,12 +295,19 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
   #flushing: Promise<void> = Promise.resolve();
   /** The files as they are in OPFS. */
   #stored = new Map<string, Uint8Array>();
+  /** The picture of each saved game, by slot. */
+  #pictures = new Map<string, Blob>();
 
   #levels = new Set<string>();
   #config: Required<Omit<QwasmConfig, 'jsUrl' | 'wasmUrl'>> & QwasmConfig = defaults();
   #controls: QwasmControls | null = null;
   #bound = bindings();
+  /** Capture the mouse once the game goes on, or once the browser has let it go. */
   #recapture = false;
+  /** Until when a release is the one this SDK asked for: the browser takes its time to do it. */
+  #releasingUntil = 0;
+  #wasCaptured = false;
+  #asking = false;
 
   #onVisibility = (): void => {
     // Without frames Quake would repeat its last tenth of a second of sound.
@@ -290,7 +318,23 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
   #onPointerDown = (): void => {
     if (!this.#pauseOwner) this.capturePointer();
   };
-  #onPointerLock = (): void => this.emit('pointer', { captured: this.pointerCaptured });
+  #onPointerLock = (): void => {
+    const captured = this.pointerCaptured;
+    // Chromium also says "let go" when a second request meets a pending one: nothing changed
+    if (captured === this.#wasCaptured) return;
+    this.#wasCaptured = captured;
+    const byPlayer = !captured && !this.#releasing;
+    // not on a capture: SDL asks for the mouse again before the browser has let it go
+    if (!captured) this.#releasingUntil = 0;
+    if (captured && this.#pauseOwner) {
+      // asked for before the pause, and granted after it
+      this.#recapture = true;
+      this.#releasePointer();
+      return;
+    }
+    this.emit('pointer', { captured, byPlayer });
+    if (!captured && !byPlayer && !this.#pauseOwner && this.#recapture) this.capturePointer();
+  };
 
   constructor(init?: EngineInit<QwasmPayloads>, events?: EventEmitter<EventsOf<QwasmPayloads>>) {
     super(QWASM_SPEC, init, events);
@@ -335,7 +379,7 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     }
     this.#pauseOwner = owner;
     this.#recapture = this.pointerCaptured;
-    if (this.pointerCaptured) document.exitPointerLock();
+    this.#releasePointer();
     this.#call('web_pause', 1);
     void this.flushSaves();
     this.emit('pause', { owner });
@@ -358,10 +402,18 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
    * from a player's gesture, and not right after Escape: a refusal is not an error.
    */
   capturePointer(): void {
-    if (!this.#canvas || this.pointerCaptured) return;
+    if (!this.#canvas) return;
+    if (this.pointerCaptured) {
+      this.#recapture = this.#releasing;
+      return;
+    }
+    this.#recapture = false;
     this.#canvas.focus({ preventScroll: true });
+    if (this.#asking) return;
     const asked = this.#canvas.requestPointerLock?.() as Promise<void> | undefined;
-    asked?.catch?.(() => {});
+    if (!asked?.finally) return; // older browsers answer with the event alone
+    this.#asking = true;
+    asked.catch(() => {}).finally(() => (this.#asking = false));
   }
 
   /**
@@ -382,7 +434,11 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     if (!Module) return [];
     return Module.FS.readdir(HOME)
       .filter((name) => name.endsWith('.sav'))
-      .map((name) => parseSave(name.slice(0, -4), Module.FS.readFile(`${HOME}/${name}`)))
+      .map((name) => {
+        const slot = name.slice(0, -4);
+        const path = `${HOME}/${name}`;
+        return parseSave(slot, Module.FS.readFile(path), Module.FS.stat(path).mtime, this.#pictures.get(slot) ?? null);
+      })
       .filter((save) => save !== null)
       .sort(bySlot);
   }
@@ -392,10 +448,38 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     checkName('slot', slot);
     if (!this.status.canSave) throw new Error('qwasm: there is no game to save now');
     this.#command(`save ${slot}`, true);
+    await this.flushSaves(); // which takes the picture
     const saved = this.listSaves().find((save) => save.slot === slot);
     if (!saved) throw new Error(`qwasm: Quake did not save "${slot}"`);
-    await this.flushSaves();
     return saved;
+  }
+
+  /** The picture as it is now, as a small JPEG; also while paused. */
+  async snapshot(): Promise<Blob | null> {
+    const canvas = this.#canvas;
+    if (!canvas || !this.#live) return null;
+    const small = document.createElement('canvas');
+    small.width = SNAPSHOT_WIDTH;
+    small.height = Math.round((SNAPSHOT_WIDTH * canvas.height) / canvas.width);
+    // Drawn and read in one go: a WebGL canvas is empty once the browser has shown it.
+    this.#call('web_redraw');
+    small.getContext('2d')!.drawImage(canvas, 0, 0, small.width, small.height);
+    return new Promise((done) => small.toBlob(done, 'image/jpeg', 0.8));
+  }
+
+  /** Close Quake's own menu or console, if open. */
+  closeMenu(): void {
+    if (this.#live) this.#call('web_play');
+  }
+
+  get #releasing(): boolean {
+    return performance.now() < this.#releasingUntil;
+  }
+
+  #releasePointer(): void {
+    if (!this.pointerCaptured) return;
+    this.#releasingUntil = performance.now() + RELEASE_MS;
+    document.exitPointerLock();
   }
 
   /** Load a saved game. If paused, it happens on resume. */
@@ -410,6 +494,7 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     // after a write in progress, which would bring it back
     this.#flushing = this.#flushing.then(async () => {
       this.#stored.delete(`${slot}.sav`);
+      this.#pictures.delete(slot);
       if (this.#persist) await removeSave(this.#namespace, slot);
     });
     await this.#flushing;
@@ -517,8 +602,8 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     this.#storagePath = resolved.path;
     this.#persist = storage.persist !== null;
     const dir = this.#persist ? await opfsDir(this.#storagePath, false) : null;
-    this.#stored = dir ? await readFiles(dir) : new Map();
-    if (options.load !== undefined && !this.#stored.has(`${options.load}.sav`)) {
+    const kept = dir ? await readFiles(dir) : new Map<string, StoredFile>();
+    if (options.load !== undefined && !kept.has(`${options.load}.sav`)) {
       throw new Error(`qwasm: there is no saved game "${options.load}"`);
     }
 
@@ -552,7 +637,16 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     for (const path of [DATA_DIR, '/qwasm', HOME]) Module.FS.mkdir(path);
     Module.FS.writeFile(`${DATA_DIR}/pak0.pak`, pak0);
     if (pak1) Module.FS.writeFile(`${DATA_DIR}/pak1.pak`, pak1);
-    for (const [name, bytes] of this.#stored) Module.FS.writeFile(`${HOME}/${name}`, bytes);
+    for (const [name, file] of kept) {
+      const picture = name.endsWith('.jpg') && toPicture(file);
+      if (picture) {
+        this.#pictures.set(name.slice(0, -4), picture);
+        continue;
+      }
+      Module.FS.writeFile(`${HOME}/${name}`, file.bytes);
+      Module.FS.utime(`${HOME}/${name}`, file.date.getTime(), file.date.getTime());
+      this.#stored.set(name, file.bytes);
+    }
     Module.FS.writeFile(`${HOME}/autoexec.cfg`, this.#autoexec());
 
     const { width, height } = this.#layout();
@@ -662,19 +756,34 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
 
   async #write(): Promise<void> {
     const FS = this.#module?.FS;
-    if (!FS || !this.#persist) return;
+    if (!FS) return;
     const changed = FS.readdir(HOME)
       .filter(isKept)
       .map((name) => [name, new Uint8Array(FS.readFile(`${HOME}/${name}`))] as const)
       .filter(([name, bytes]) => bytes.length > 0 && !sameBytes(this.#stored.get(name), bytes));
     if (changed.length === 0) return;
+    const written: [string, Uint8Array<ArrayBuffer>][] = [];
+    const picture = changed.some(([name]) => name.endsWith('.sav')) ? await this.snapshot() : null;
+    for (const [name, bytes] of changed) {
+      written.push([name, bytes]);
+      if (!name.endsWith('.sav')) continue;
+      const slot = name.slice(0, -4);
+      this.#pictures.delete(slot);
+      if (!picture) continue;
+      this.#pictures.set(slot, picture);
+      written.push([`${slot}.jpg`, new Uint8Array(await picture.arrayBuffer())]);
+    }
+    if (!this.#persist) {
+      for (const [name, bytes] of changed) this.#stored.set(name, bytes);
+      return;
+    }
     const dir = await opfsDir(this.#storagePath, true);
     if (!dir) return;
-    for (const [name, bytes] of changed) {
+    for (const [name, bytes] of written) {
       const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
       await writable.write(bytes);
       await writable.close();
-      this.#stored.set(name, bytes);
+      if (isKept(name)) this.#stored.set(name, bytes);
     }
     this.emit('saves', { files: changed.map(([name]) => name) });
   }

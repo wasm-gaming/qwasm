@@ -163,6 +163,23 @@ EMSCRIPTEN_KEEPALIVE int web_status (void)
 	return status;
 }
 
+// Draws now, for a picture of the game: without the console's last lines ("Saving game
+// to..."), which stay on for the player. What a page reads from the canvas is only there
+// until the browser shows it.
+extern float con_times[4]; // console.c, NUM_CON_TIMES
+
+EMSCRIPTEN_KEEPALIVE void web_redraw (void)
+{
+	float shown[4];
+
+	if (!host_initialized)
+		return;
+	memcpy (shown, con_times, sizeof(shown));
+	memset (con_times, 0, sizeof(shown));
+	SCR_UpdateScreen ();
+	memcpy (con_times, shown, sizeof(shown));
+}
+
 // The size of the picture, kept within what the renderer takes: read it back from the canvas.
 EMSCRIPTEN_KEEPALIVE void web_set_size (int width, int height)
 {

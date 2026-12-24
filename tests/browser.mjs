@@ -11,7 +11,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const ROOT = join(import.meta.dirname, '..');
 const DATA = process.env.QUAKE_DATA ?? join(ROOT, '.tmp/librequake');
 const SHOTS = process.env.SHOTS;
-const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
+const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
 
 export async function serve(html) {
   assert.ok(existsSync(join(DATA, 'pak0.pak')), `no pak0.pak in ${DATA}: run scripts/fetch-librequake.sh`);
@@ -19,7 +19,8 @@ export async function serve(html) {
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     if (path === '/') return res.writeHead(200, { 'content-type': 'text/html' }).end(html);
-    const file = path.startsWith('/data/') ? join(DATA, path.slice(6)) : join(ROOT, 'dist/qwasm', path.slice(1));
+    // the package at the root and, as in the demo, under qwasm/
+    const file = path.startsWith('/data/') ? join(DATA, path.slice(6)) : join(ROOT, 'dist', path === '/index.html' ? '' : 'qwasm', path.replace(/^\/(qwasm\/)?/, ''));
     if (!existsSync(file)) return res.writeHead(404).end();
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
     createReadStream(file).pipe(res);
@@ -36,4 +37,5 @@ export async function serve(html) {
   };
 }
 
+export const dataFile = (name) => join(DATA, name);
 export const shot = (page, name) => SHOTS && page.screenshot({ path: join(SHOTS, `${name}.png`) });

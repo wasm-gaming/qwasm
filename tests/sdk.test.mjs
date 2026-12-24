@@ -29,6 +29,8 @@ window.stored = async (path) => {
   for (const part of parts) dir = await dir.getDirectoryHandle(part);
   return (await (await dir.getFileHandle(name)).getFile()).text();
 };
+/** A saved game as plain data, which is what can leave the page. */
+window.plain = ({ savedAt, thumbnail, ...save }) => ({ ...save, recent: Date.now() - savedAt < 60_000, pictured: thumbnail?.size > 5_000 });
 window.ready = true;
 </script>`;
 
@@ -72,20 +74,21 @@ describe('sdk', { concurrency: 3 }, () => {
     assert.deepEqual(await page.evaluate(() => sdk.readSaves('quake')), []);
     await page.evaluate(() => start({ skill: 2 }, { storage: { namespace: 'quake' } }));
     await playing(page);
-    const saved = await page.evaluate(async () => { play.pause('menu'); return play.save('s3'); });
+    const saved = await page.evaluate(async () => { play.pause('menu'); return plain(await play.save('s3')); });
     assert.equal(saved.slot, 's3');
     assert.equal(saved.map, 'start');
     assert.equal(saved.skill, 2);
     assert.ok(saved.title.length > 2);
+    assert.ok(saved.recent && saved.pictured, 'with its date and its picture');
     assert.equal(await page.evaluate(() => play.storagePath), 'qwasm/quake');
     assert.deepEqual(page.errors, []);
     await page.close();
 
     page = await context.open();
-    assert.deepEqual(await page.evaluate(() => sdk.readSaves('quake')), [saved]);
+    assert.deepEqual(await page.evaluate(async () => (await sdk.readSaves('quake')).map(plain)), [saved]);
     await page.evaluate(() => start({ load: 's3' }, { storage: { namespace: 'quake' } }));
     await playing(page);
-    assert.deepEqual(await page.evaluate(() => play.listSaves()), [saved]);
+    assert.deepEqual(await page.evaluate(() => play.listSaves().map(plain)), [saved]);
     await page.evaluate(() => play.deleteSave('s3'));
     assert.deepEqual(await page.evaluate(() => play.listSaves()), []);
     assert.deepEqual(await page.evaluate(() => sdk.readSaves('quake')), []);
@@ -103,7 +106,7 @@ describe('sdk', { concurrency: 3 }, () => {
     await page.evaluate((level) => play.restart({ map: level, skill: 0 }), map);
     await page.waitForTimeout(1500);
     await playing(page);
-    const saved = await page.evaluate(() => play.save('s0'));
+    const saved = await page.evaluate(async () => plain(await play.save('s0')));
     assert.equal(saved.map, map);
     assert.equal(saved.skill, 0);
     assert.equal(await count(page, 'start'), 2);

@@ -1,7 +1,7 @@
 # qwasm
 
 Quake in the browser, as a [wasm-gaming](https://github.com/wasm-gaming) engine. In progress: the
-engine and its SDK work; the app, the demo and the release are next (see [ROADMAP/](ROADMAP/)).
+engine, its SDK and its app work; the published demo and the release are next (see [ROADMAP/](ROADMAP/)).
 
 It is [GMH-Code/Qwasm](https://github.com/GMH-Code/Qwasm) (WinQuake on SDL2) at a pinned revision,
 plus the changes in `patches/` and the C files in `engine/`:
@@ -36,13 +36,33 @@ const play = await new QwasmSDK({ config: { aspect: '16:9' } })
 | Saves | `save(slot)` (also while paused), `load(slot)`, `listSaves()`, `deleteSave(slot)`; before starting, `readSaves(namespace)` and `removeSave(namespace, slot)` |
 | Controls | `setControls({ keys, buttons })`, with the ids of `QWASM_CONTROLS` |
 | Mouse | captured by a click, or `capturePointer()`; Escape lets it go |
+| Picture | `snapshot()`, a small JPEG; each save has its own, and its date |
 | Events | the contract's, and `saves`, `settings`, `pointer`, `quit` |
 
 Settings are in `QWASM_SPEC.config`, and all of them apply while playing: `aspect`,
 `resolution`, `renderFilter`, `gamma`, `volume`, `sensitivity`, `invertLook`, `alwaysRun`. The ones
 a player changes in Quake's own Options menu arrive with the `settings` event.
 
+### The app
+
+`@wasm-gaming/qwasm/app` is the whole game with its menus, for a launcher: start screen with the
+saved games, pause menu, settings with remapping, fullscreen, in English and Spanish. It implements
+`EngineApp` of `@wasm-gaming/engine-specs`: `mount(target, host)`. Leaving the game, or hiding the
+page, keeps the player's place in the slot `auto`. `src/demo/index.html` is the smallest host.
+
 One engine per page: after `destroy()`, or `quit`, start the next one on a new page or iframe.
+
+## Play it
+
+```bash
+make build
+```
+
+```bash
+make preview
+```
+
+Then open <http://localhost:8040> and choose your PAK files: they stay in the browser.
 
 ## Build and test
 
