@@ -1,6 +1,6 @@
 {
   "name": "@wasm-gaming/qwasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Quake (WinQuake, through Qwasm) compiled to WebAssembly, with a self-contained JS SDK implementing the wasm-gaming engine contract. Ships no game data.",
   "type": "module",
   "main": "./dist/qwasm/qwasm.sdk.js",

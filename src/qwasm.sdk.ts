@@ -844,7 +844,7 @@ function startCommands({ load, map, skill }: QwasmOptions): string[] {
 export class QwasmSDK extends EngineSDKBase<QwasmPayloads> {
   static readonly id = ENGINE_ID;
   /** Kept in step with package.json by `node scripts/sync-version.mjs`. */
-  static readonly version = '0.1.0';
+  static readonly version = '0.2.0';
   static readonly name = 'Quake';
   static readonly description =
     'Quake (WinQuake, through Qwasm) compiled to WebAssembly. Ships none of the game: the player provides pak0.pak and pak1.pak, and they never leave their browser.';
