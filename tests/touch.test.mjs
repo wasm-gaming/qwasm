@@ -15,6 +15,8 @@ async function phone(viewport) {
   page.on('pageerror', (e) => page.errors.push(e.message));
   await page.addInitScript(() => {
     window.locks = 0;
+    window.sides = [];
+    ScreenOrientation.prototype.lock = async (side) => void sides.push([side, document.fullscreenElement !== null]);
     Element.prototype.requestPointerLock = () => { window.locks++; };
   });
   await page.goto(`${site.url}index.html`);
@@ -63,6 +65,8 @@ describe('touch', { concurrency: 2 }, () => {
     const { finger, middle, player } = page;
     await page.locator('.qw-touch').waitFor();
     await shot(page, 'touch-landscape');
+    assert.equal(await page.evaluate(() => document.fullscreenElement?.className), 'qw-app', 'the whole screen');
+    assert.ok((await page.evaluate('sides')).some(([side, full]) => side === 'landscape' && full), 'on its side');
     for (const button of await page.locator('.qw-touch button').all()) {
       const box = await button.boundingBox();
       assert.ok(box.width >= 48 && box.height >= 48 && box.x >= 0 && box.y >= 0 && box.x + box.width <= 844 && box.y + box.height <= 390, JSON.stringify(box));
@@ -142,6 +146,25 @@ describe('touch', { concurrency: 2 }, () => {
     const at = await player();
     await page.waitForTimeout(400);
     assert.ok(apart(at, await player()) < 1, 'the stick held on pausing is let go');
+
+    // out of fullscreen by the phone's Back: paused, and back in it on going on
+    const full = () => page.evaluate(() => document.fullscreenElement !== null);
+    assert.equal(await full(), true);
+    await page.evaluate(() => document.exitFullscreen());
+    await screen('pause');
+    await page.locator('[data-id=continue]').tap();
+    await screen('game');
+    await page.waitForFunction(() => document.fullscreenElement !== null);
+    // left from the menu, it stays left
+    await finger.down(6, ...(await middle('[data-pause]')));
+    await finger.up(6);
+    await screen('pause');
+    await page.locator('[data-id=fullscreen]').tap();
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    await page.locator('[data-id=continue]').tap();
+    await screen('game');
+    await page.waitForTimeout(300);
+    assert.equal(await full(), false);
 
     // a tap starts a saved game, a long press deletes it
     await finger.down(3, ...(await middle('[data-pause]')));

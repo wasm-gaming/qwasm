@@ -93,6 +93,7 @@ const STRINGS = {
   playHint: { en: 'go on playing', es: 'seguir jugando' },
   deleteHint: { en: 'delete', es: 'borrar' },
   clickToAim: { en: 'Click to aim with the mouse', es: 'Haz clic para apuntar con el ratón' },
+  turnPhone: { en: 'Turn your phone to see it larger', es: 'Gira el móvil para verlo más grande' },
   needsPad: { en: 'Quake needs a keyboard and a mouse, a gamepad, or a touch screen.', es: 'Quake necesita teclado y ratón, un mando, o una pantalla táctil.' },
   badKey: { en: 'Quake cannot use that key', es: 'Quake no puede usar esa tecla' },
 };
@@ -372,6 +373,7 @@ export async function mount(target, host) {
 
   /** Start or change the game being played; the engine starts with the first one. */
   const begin = async ({ load, skill }) => {
+    fillScreen(); // first of all: only a player's tap allows it
     remembered.clear();
     if (play) {
       if (load !== undefined) play.load(load);
@@ -413,7 +415,13 @@ export async function mount(target, host) {
     host.input.suspend();
     play.resume(OWNER);
     clearTimeout(captureTimer);
-    if (touch.inUse) return;
+    if (touch.inUse) {
+      fillScreen();
+      captureTimer = setTimeout(() => {
+        if (screen === 'game' && matchMedia('(orientation: portrait)').matches) toast(t('turnPhone'), 4000);
+      }, CAPTURE_MS);
+      return;
+    }
     play.capturePointer();
     captureTimer = setTimeout(() => {
       const pads = [...(navigator.getGamepads?.() ?? [])].some(Boolean);
@@ -443,7 +451,7 @@ export async function mount(target, host) {
       { id: 'new', label: t('newGame'), run: () => showSkill(showPause) },
       { id: 'settings', label: t('settings'), run: () => openSettings(showPause) },
       // an iPhone's browser has none
-      ...(root.requestFullscreen ? [{ id: 'fullscreen', label: t('fullscreen'), hint: touch.inUse ? '' : t('fullscreenHint', { key: isMac() ? 'Cmd+Enter' : 'Alt+Enter' }), run: () => fullscreen.toggle() }] : []),
+      ...(root.requestFullscreen ? [{ id: 'fullscreen', label: t('fullscreen'), hint: touch.inUse ? '' : t('fullscreenHint', { key: isMac() ? 'Cmd+Enter' : 'Alt+Enter' }), run: () => { fillsScreen = !fullscreen.active; return fullscreen.toggle(); } }] : []),
       { id: 'exit', label: t('exit'), hint: canSave ? t('exitHint') : '', run: leave },
     ], { foot: hints(['A', t('chooseHint'), 'accept'], ['B', t('playHint'), 'back']) }), {
       focus: focus ?? remembered.get('pause') ?? 'continue',
@@ -498,6 +506,22 @@ export async function mount(target, host) {
   const engineValues = () => Object.fromEntries(Object.entries(saved.values).filter(([key]) => key in QWASM_SPEC.config));
 
   const fullscreen = createFullscreenToggle(root);
+  /** By touch the game takes the whole screen, on its side; unless the player left it from the menu. */
+  let fillsScreen = true;
+  const onItsSide = () => {
+    // Only Android, and only in fullscreen or installed; elsewhere the player turns the phone.
+    if (touch.inUse) void globalThis.screen?.orientation?.lock?.('landscape').catch(() => {});
+  };
+  const fillScreen = () => {
+    if (!touch.inUse || !fillsScreen) return;
+    if (fullscreen.active || !root.requestFullscreen) onItsSide();
+    else void fullscreen.toggle();
+  };
+  fullscreen.onChange((active) => {
+    if (active) onItsSide();
+    // the phone's Back: the game stops, and goes on in fullscreen
+    else if (touch.inUse && !leaving && screen === 'game') onAction('menu');
+  });
   const wake = createWakeLock();
   const perf = createPerfCounter(root, { locale });
   const applyShared = () => {
