@@ -16,7 +16,7 @@ Upstream: [GMH-Code/Qwasm](https://github.com/GMH-Code/Qwasm), pinned at
 | In | Out, for now |
 | --- | --- |
 | Quake: shareware, registered, LibreQuake | Quake II (Qwasm2, another engine: its own repo) |
-| Software renderer | WebGL renderer (needs GL4ES, a second build) |
+| Software renderer, true widescreen (Hor+), picture fitted to the window | WebGL renderer (needs GL4ES, a second build) |
 | Keyboard + mouse, gamepad | Touch: engine-specs has no first-person layout |
 | Quake's own 12 save slots, kept in OPFS | Multiplayer (upstream has no WebSocket support) |
 | Sound effects | Music: upstream builds `cd_null.c`; tracks are a follow-up |
@@ -29,12 +29,17 @@ Upstream: [GMH-Code/Qwasm](https://github.com/GMH-Code/Qwasm), pinned at
    - `-sGROWABLE_ARRAYBUFFERS=0` (without it the engine does not start in Chromium);
    - saving fixed (see Risks);
    - IndexedDB persistence removed: the SDK owns it;
+   - widescreen: square pixels, horizontal field of view widened from 90° by the aspect ratio;
+     upstream stretches the 4:3 picture instead;
+   - resolution change without restarting, for window resize and fullscreen (upstream fixes it
+     at start), and the 1280x1024 limit raised for ultrawide;
+   - the HUD scaled up at high resolutions (it is a fixed 320 pixels wide);
    - a C bridge: run a console command, set a cvar, gamepad axes and buttons, pause;
    - a larger default heap than upstream's 16 MB (128 MB ran LibreQuake).
 2. **SDK**. `QwasmSDK` / `QwasmPlay` on `EngineSDKBase` / `EnginePlayBase`:
    - assets `pak0` (required) and `pak1` (optional);
    - saves and `config.cfg` mirrored to OPFS `qwasm/<namespace>/`;
-   - config: resolution, smoothing, gamma, mouse sensitivity, invert look, always run, volume;
+   - config: aspect (window / 16:9 / 4:3), resolution, smoothing, gamma, mouse sensitivity, invert look, always run, volume;
    - contract tests.
 3. **App**. `qwasm/app/app.js`: start screen with the existing saves, pause menu, settings with
    remapping, fullscreen, en / es. Escape needs care: the browser uses it to release the mouse,
@@ -65,9 +70,10 @@ owner per milestone; it is not an effort estimate. Dates move with the approval.
 - **Saving crashes the tab with LibreQuake 0.09-beta.** Reproduced on every attempt. A build with
   memory checks stops in `PR_UglyValueString`, called from `ED_WriteGlobals`: an unchecked
   `sprintf` into a 256-byte buffer. Whether the string is too long or its pointer is bad is not
-  known yet. Not tested with the original game data. First thing to fix in milestone 1.
-- **Real data.** Verification with the original PAKs needs the owner's copies. LibreQuake covers
-  the rest, but it targets modern engines and its start-up scripts use commands WinQuake lacks.
+  known yet. With the original PAKs, saving and loading work, so it is not a blocker; it is
+  still fixed in milestone 1.
+- **Test data.** The owner's original PAKs are used locally and never committed, so automated
+  tests can only rely on LibreQuake, which targets modern engines and its start-up scripts use commands WinQuake lacks.
 - **Performance** has not been measured on a real device.
 - **Data licence.** The shareware PAK may not be redistributed on its own, according to upstream's
   README: neither the package nor the demo carries it.
