@@ -29,7 +29,7 @@ build-sdk: node_modules ## The SDK: TypeScript -> dist/qwasm/ (no WASM)
 	cp LICENSE THIRD_PARTY_NOTICES.md dist/qwasm/
 	# The app: plain JS and CSS, which imports the SDK next to it
 	mkdir -p dist/qwasm/app
-	cp src/app/app.js src/app/app.css dist/qwasm/app/
+	cp src/app/app.js src/app/touch.js src/app/app.css dist/qwasm/app/
 
 demo: ## A page to play it with your own PAK files -> dist/index.html
 	cp src/demo/index.html dist/index.html

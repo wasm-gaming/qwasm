@@ -38,7 +38,7 @@ import {
   type QwasmSettings,
   type QwasmStorage,
 } from './qwasm.options.js';
-import { bindCommands, bindings, type QwasmControls } from './qwasm.controls.js';
+import { QWASM_CONTROLS, bindCommands, bindings, type QwasmControls } from './qwasm.controls.js';
 import { pictureSize } from './qwasm.picture.js';
 
 export * from './qwasm.options.js';
@@ -53,6 +53,8 @@ const CONFIG_FILE = 'config.cfg';
 const FLUSH_INTERVAL_MS = 10_000;
 const RESIZE_DELAY_MS = 100;
 const RELEASE_MS = 1000;
+/** Of a drag, at sensitivity 1: at the default, half a phone's screen is half a turn. */
+const DEGREES_PER_PIXEL = 0.1;
 const SNAPSHOT_WIDTH = 480;
 /** The owner of the pause a hidden page takes on its own. */
 const HIDDEN = 'visibility';
@@ -179,6 +181,8 @@ function levelsOf(pak: Uint8Array): string[] {
   }
   return levels;
 }
+
+const within = (value: number): number => Math.max(-1, Math.min(1, value || 0));
 
 function sameBytes(a: Uint8Array | undefined, b: Uint8Array): boolean {
   if (!a || a.length !== b.length) return false;
@@ -308,6 +312,7 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
   #releasingUntil = 0;
   #wasCaptured = false;
   #asking = false;
+  #usesMouse = true;
 
   #onVisibility = (): void => {
     // Without frames Quake would repeat its last tenth of a second of sound.
@@ -402,7 +407,7 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
    * from a player's gesture, and not right after Escape: a refusal is not an error.
    */
   capturePointer(): void {
-    if (!this.#canvas) return;
+    if (!this.#canvas || !this.#usesMouse) return;
     if (this.pointerCaptured) {
       this.#recapture = this.#releasing;
       return;
@@ -416,6 +421,12 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     asked.catch(() => {}).finally(() => (this.#asking = false));
   }
 
+  /** `false`: played by touch, there is no mouse to capture. */
+  useMouse(yes: boolean): void {
+    this.#usesMouse = yes;
+    if (this.#live) this.#call('web_use_mouse', yes ? 1 : 0);
+  }
+
   /**
    * Rebind the controls (ids from `QWASM_CONTROLS`): physical keys (`KeyboardEvent.code`) and
    * gamepad buttons (standard mapping). What is left out goes back to its default. Live.
@@ -426,6 +437,30 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
     const next = bindings(controls);
     if (this.#live) for (const line of bindCommands(next, this.#bound)) this.#command(line);
     this.#bound = next;
+  }
+
+  /**
+   * Walk, for controls a page draws itself: -1 to 1 to the right and forward, and it goes on
+   * until told otherwise. `move(0, 0)` stops.
+   */
+  move(right: number, forward: number): void {
+    if (this.#live) this.#call('web_move', within(right), within(forward));
+  }
+
+  /** Turn the view by a drag of so many CSS pixels, with the player's sensitivity. */
+  look(right: number, down: number): void {
+    if (!this.#live || this.#pauseOwner) return;
+    const degrees = DEGREES_PER_PIXEL * this.#config.sensitivity;
+    this.#call('web_look', right * degrees, down * degrees * (this.#config.invertLook ? -1 : 1));
+  }
+
+  /** Hold or let go of a control (ids from `QWASM_CONTROLS`), whatever key it is on. */
+  press(control: string, down: boolean): void {
+    const command = QWASM_CONTROLS.find(({ id }) => id === control)?.command;
+    if (!command) throw new Error(`qwasm: there is no control "${control}"`);
+    if (!this.#live) return;
+    if (down) this.#command(command);
+    else if (command.startsWith('+')) this.#command(`-${command.slice(1)}`);
   }
 
   /** The saved games, `s0`…`s11` first. */
