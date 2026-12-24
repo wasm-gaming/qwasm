@@ -1,17 +1,7 @@
-// The built engine (dist/qwasm/qwasm.{js,wasm}) in Chromium, without the SDK.
-// Data: QUAKE_DATA=<dir with pak0.pak, pak1.pak>, else LibreQuake in .tmp/librequake.
-// SHOTS=<dir> also writes a picture of each step.
-import { createRequire } from 'node:module';
-import { createReadStream, existsSync, mkdirSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { join } from 'node:path';
+// The built engine (dist/qwasm/qwasm.{js,wasm}) in Chromium, without the SDK. Data: browser.mjs.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-
-const { chromium } = createRequire(import.meta.url)('playwright');
-const ROOT = join(import.meta.dirname, '..');
-const DATA = process.env.QUAKE_DATA ?? join(ROOT, '.tmp/librequake');
-const SHOTS = process.env.SHOTS;
+import { serve, shot } from './browser.mjs';
 
 const IN_GAME = 1, IN_MENU = 2;
 
@@ -43,29 +33,13 @@ window.read = (path) => M.FS.readFile(path, { encoding: 'utf8' });
 window.ready = true;
 </script>`;
 
-let browser, server, base;
+let site, browser, base;
 
 before(async () => {
-  assert.ok(existsSync(join(DATA, 'pak0.pak')), `no pak0.pak in ${DATA}: run scripts/fetch-librequake.sh`);
-  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-  server = createServer((req, res) => {
-    const path = new URL(req.url, 'http://x').pathname;
-    if (path === '/') return res.writeHead(200, { 'content-type': 'text/html' }).end(PAGE);
-    const file = path.startsWith('/data/') ? join(DATA, path.slice(6)) : join(ROOT, 'dist/qwasm', path.slice(1));
-    if (!existsSync(file)) return res.writeHead(404).end();
-    const type = file.endsWith('.js') ? 'text/javascript' : file.endsWith('.wasm') ? 'application/wasm' : 'application/octet-stream';
-    res.writeHead(200, { 'content-type': type });
-    createReadStream(file).pipe(res);
-  });
-  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  base = `http://127.0.0.1:${server.address().port}/`;
-  browser = await chromium.launch();
+  site = await serve(PAGE);
+  ({ browser, url: base } = site);
 });
-
-after(async () => {
-  await browser?.close();
-  server?.close();
-});
+after(() => site?.close());
 
 async function boot(args = ['-winsize', '960', '540', '+map', 'start'], config) {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
@@ -81,7 +55,6 @@ async function boot(args = ['-winsize', '960', '540', '+map', 'start'], config) 
 }
 
 const until = (page, condition) => page.waitForFunction(condition, null, { timeout: 25_000 });
-const shot = (page, name) => SHOTS && page.screenshot({ path: join(SHOTS, `${name}.png`) });
 const size = (page) => page.evaluate(() => [M.canvas.width, M.canvas.height]);
 
 async function press(page, ...buttons) {

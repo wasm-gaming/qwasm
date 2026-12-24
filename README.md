@@ -1,7 +1,7 @@
 # qwasm
 
 Quake in the browser, as a [wasm-gaming](https://github.com/wasm-gaming) engine. In progress: the
-engine builds and runs; the SDK, the app and the package are next (see [ROADMAP/](ROADMAP/)).
+engine and its SDK work; the app, the demo and the release are next (see [ROADMAP/](ROADMAP/)).
 
 It is [GMH-Code/Qwasm](https://github.com/GMH-Code/Qwasm) (WinQuake on SDL2) at a pinned revision,
 plus the changes in `patches/` and the C files in `engine/`:
@@ -9,17 +9,48 @@ plus the changes in `patches/` and the C files in `engine/`:
 - true widescreen, and a picture that changes size while playing, up to 2040x1536;
 - the status bar, the menus and the console scaled with the resolution;
 - gamepads, in game and in the menus;
-- saved games fixed for data with long texts (LibreQuake), and kept by the page.
+- saved games fixed for data with long texts (LibreQuake), and kept by the page;
+- keys read by position in game, so that WASD works on any keyboard layout;
+- room for larger levels: 33 of LibreQuake 0.09's 39 load. The others are for newer engines.
 
 No game data is included: the player brings `pak0.pak`, and `pak1.pak` for the full game.
+
+## Use
+
+```js
+import QwasmSDK from '@wasm-gaming/qwasm';
+
+const play = await new QwasmSDK({ config: { aspect: '16:9' } })
+  .assets({ pak0: () => readPak0(), pak1: () => readPak1() })  // bytes, or thunks
+  .storage({ namespace: 'quake' })                             // OPFS qwasm/quake/
+  .mount(document.querySelector('#stage'))
+  .start({ skill: 1 });                                        // nothing: Quake's demos and menu
+```
+
+`start({ load: 's0' })` and `start({ map: 'e1m1', skill: 2 })` also work, and calling
+`play.restart(…)` later changes level in place.
+
+| | |
+| --- | --- |
+| Session | `pause(owner)`, `resume(owner)`, `status`, `levels`, `destroy()` |
+| Saves | `save(slot)` (also while paused), `load(slot)`, `listSaves()`, `deleteSave(slot)`; before starting, `readSaves(namespace)` and `removeSave(namespace, slot)` |
+| Controls | `setControls({ keys, buttons })`, with the ids of `QWASM_CONTROLS` |
+| Mouse | captured by a click, or `capturePointer()`; Escape lets it go |
+| Events | the contract's, and `saves`, `settings`, `pointer`, `quit` |
+
+Settings are in `QWASM_SPEC.config`, and all of them apply while playing: `aspect`,
+`resolution`, `renderFilter`, `gamma`, `volume`, `sensitivity`, `invertLook`, `alwaysRun`. The ones
+a player changes in Quake's own Options menu arrive with the `settings` event.
+
+One engine per page: after `destroy()`, or `quit`, start the next one on a new page or iframe.
 
 ## Build and test
 
 ```bash
-make build-wasm
+make build
 ```
 
-Needs Docker; writes `dist/qwasm/qwasm.{js,wasm}`.
+Needs Docker; writes `dist/qwasm/`. For the SDK alone, without Docker: `make build-sdk`.
 
 ```bash
 scripts/fetch-librequake.sh

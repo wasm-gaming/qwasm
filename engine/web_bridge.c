@@ -22,10 +22,20 @@ See the GNU General Public License for more details.
 //   onFatal(message)   Sys_Error: the engine has stopped
 
 #include <emscripten.h>
+#include <emscripten/html5.h>
 #include <SDL.h>
 #include "quakedef.h"
 
 void Host_WriteConfiguration (void);	// host.c
+
+static int is_paused;
+
+// While paused nothing draws: what changes the picture has to ask for it.
+static void Redraw (void)
+{
+	if (is_paused)
+		SCR_UpdateScreen ();
+}
 
 void wasm_sync_fs (void)
 {
@@ -76,6 +86,7 @@ EMSCRIPTEN_KEEPALIVE int web_set_cvar (char *name, char *value)
 	if (!host_initialized || !Cvar_FindVar (name))
 		return 0;
 	Cvar_Set (name, value);
+	Redraw ();
 	return 1;
 }
 
@@ -99,7 +110,6 @@ never reach a stopped engine.
 */
 EMSCRIPTEN_KEEPALIVE void web_pause (int paused)
 {
-	static int is_paused = 0;
 	extern qboolean keydown[256];		// keys.c
 	int key;
 
@@ -112,12 +122,14 @@ EMSCRIPTEN_KEEPALIVE void web_pause (int paused)
 		for (key = 0 ; key < 256 ; key++)
 			if (keydown[key])
 				Key_Event (key, false);
+		SDL_SetRelativeMouseMode (SDL_FALSE);	// or SDL captures the mouse on the next click
 		SDL_PauseAudio (1);
 		emscripten_pause_main_loop ();
 	}
 	else
 	{
 		SDL_FlushEvents (SDL_KEYDOWN, SDL_MOUSEWHEEL);
+		SDL_SetRelativeMouseMode (SDL_TRUE);
 		SDL_PauseAudio (0);
 		emscripten_resume_main_loop ();
 	}
@@ -154,6 +166,41 @@ EMSCRIPTEN_KEEPALIVE int web_status (void)
 // The size of the picture, kept within what the renderer takes: read it back from the canvas.
 EMSCRIPTEN_KEEPALIVE void web_set_size (int width, int height)
 {
+	if (!host_initialized)
+		return;
+	VID_SetSize (width, height);
+	Redraw ();
+}
+
+// The end: no frames, no sound, and the page's keyboard and mouse let go of.
+EMSCRIPTEN_KEEPALIVE void web_close (void)
+{
+	if (!host_initialized)
+		return;
+	web_pause (1);
+	EM_ASM (	// SDL only disconnects it: a callback on its way would find its memory freed
+		var audio = Module['SDL2'] && Module['SDL2'].audio;
+		if (audio && audio.scriptProcessorNode)
+			audio.scriptProcessorNode.onaudioprocess = null;
+	);
+	S_Shutdown ();
+	emscripten_cancel_main_loop ();
+	emscripten_html5_remove_all_event_listeners ();
+	host_initialized = false;
+}
+
+// Out of Quake's menu and console, to the game: before starting or loading one from the page.
+EMSCRIPTEN_KEEPALIVE void web_play (void)
+{
+	key_dest = key_game;
+}
+
+/*
+Draws the first frame now instead of when the browser asks for one. Quake reads its
+configuration in it: afterwards the variables are the player's.
+*/
+EMSCRIPTEN_KEEPALIVE void web_first_frame (void)
+{
 	if (host_initialized)
-		VID_SetSize (width, height);
+		Host_Frame (0.1);
 }

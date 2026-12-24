@@ -1,0 +1,38 @@
+{
+  "name": "@wasm-gaming/qwasm",
+  "version": "0.1.0",
+  "description": "Quake (WinQuake, through Qwasm) compiled to WebAssembly, with a self-contained JS SDK implementing the wasm-gaming engine contract. Ships no game data.",
+  "type": "module",
+  "main": "./dist/qwasm/qwasm.sdk.js",
+  "types": "./dist/qwasm/qwasm.sdk.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/qwasm/qwasm.sdk.d.ts",
+      "import": "./dist/qwasm/qwasm.sdk.js"
+    },
+    "./options": {
+      "types": "./dist/qwasm/qwasm.options.d.ts",
+      "import": "./dist/qwasm/qwasm.options.js"
+    }
+  },
+  "files": [
+    "dist/qwasm/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "comment:scripts": "Build logic lives in the Makefile, not here.",
+  "scripts": {},
+  "dependencies": {
+    "@wasm-gaming/engine-specs": "^0.6.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0"
+  },
+  "engineContract": "https://github.com/wasm-gaming/engine-specs",
+  "license": "GPL-2.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wasm-gaming/qwasm.git"
+  }
+}
