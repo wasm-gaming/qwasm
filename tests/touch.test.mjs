@@ -15,8 +15,6 @@ async function phone(viewport) {
   page.on('pageerror', (e) => page.errors.push(e.message));
   await page.addInitScript(() => {
     window.locks = 0;
-    window.sides = [];
-    ScreenOrientation.prototype.lock = async (side) => void sides.push([side, document.fullscreenElement !== null]);
     Element.prototype.requestPointerLock = () => { window.locks++; };
   });
   await page.goto(`${site.url}index.html`);
@@ -41,6 +39,9 @@ async function phone(viewport) {
     move: (id, x, y) => (down.set(id, [x, y]), send('touchMove')),
     up: (id) => (down.delete(id), send('touchEnd')),
   };
+  // as the phone does it, which also works in fullscreen
+  page.turn = (width, height) =>
+    cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true, screenWidth: width, screenHeight: height });
   page.middle = async (selector) => {
     const box = await page.locator(selector).boundingBox();
     return [box.x + box.width / 2, box.y + box.height / 2];
@@ -66,7 +67,6 @@ describe('touch', { concurrency: 2 }, () => {
     await page.locator('.qw-touch').waitFor();
     await shot(page, 'touch-landscape');
     assert.equal(await page.evaluate(() => document.fullscreenElement?.className), 'qw-app', 'the whole screen');
-    assert.ok((await page.evaluate('sides')).some(([side, full]) => side === 'landscape' && full), 'on its side');
     for (const button of await page.locator('.qw-touch button').all()) {
       const box = await button.boundingBox();
       assert.ok(box.width >= 48 && box.height >= 48 && box.x >= 0 && box.y >= 0 && box.x + box.width <= 844 && box.y + box.height <= 390, JSON.stringify(box));
@@ -147,24 +147,48 @@ describe('touch', { concurrency: 2 }, () => {
     await page.waitForTimeout(400);
     assert.ok(apart(at, await player()) < 1, 'the stick held on pausing is let go');
 
-    // out of fullscreen by the phone's Back: paused, and back in it on going on
-    const full = () => page.evaluate(() => document.fullscreenElement !== null);
-    assert.equal(await full(), true);
+    // upright it is never fullscreen: turned it is, and turned back it is not, still playing
+    const full = (yes) => page.waitForFunction((want) => (document.fullscreenElement !== null) === want, yes);
+    const pause = async () => {
+      await finger.down(6, ...(await middle('[data-pause]')));
+      await finger.up(6);
+      await screen('pause');
+    };
+    await full(false);
+    await pause();
+    assert.equal(await page.locator('[data-id=fullscreen]').count(), 0);
+    await page.locator('[data-id=continue]').tap();
+    await screen('game');
+    await full(false);
+    await page.turn(844, 390);
+    await finger.down(6, 600, 120);
+    await finger.up(6);
+    await full(true);
+    await page.turn(390, 844);
+    await full(false);
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.querySelector('.qw-app').dataset.screen), 'game');
+
+    // on its side, the phone's Back pauses; going on is in fullscreen again
+    await page.turn(844, 390);
+    await finger.down(6, 600, 120);
+    await finger.up(6);
+    await full(true);
     await page.evaluate(() => document.exitFullscreen());
     await screen('pause');
     await page.locator('[data-id=continue]').tap();
     await screen('game');
-    await page.waitForFunction(() => document.fullscreenElement !== null);
+    await full(true);
     // left from the menu, it stays left
-    await finger.down(6, ...(await middle('[data-pause]')));
-    await finger.up(6);
-    await screen('pause');
+    await pause();
     await page.locator('[data-id=fullscreen]').tap();
-    await page.waitForFunction(() => document.fullscreenElement === null);
+    await full(false);
     await page.locator('[data-id=continue]').tap();
     await screen('game');
     await page.waitForTimeout(300);
-    assert.equal(await full(), false);
+    await full(false);
+    await page.turn(390, 844);
+    await page.waitForTimeout(300);
 
     // a tap starts a saved game, a long press deletes it
     await finger.down(3, ...(await middle('[data-pause]')));

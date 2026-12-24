@@ -418,7 +418,7 @@ export async function mount(target, host) {
     if (touch.inUse) {
       fillScreen();
       captureTimer = setTimeout(() => {
-        if (screen === 'game' && matchMedia('(orientation: portrait)').matches) toast(t('turnPhone'), 4000);
+        if (screen === 'game' && !sideways.matches) toast(t('turnPhone'), 4000);
       }, CAPTURE_MS);
       return;
     }
@@ -450,8 +450,8 @@ export async function mount(target, host) {
       { id: 'load', label: t('load'), disabled: play.listSaves().length === 0, run: () => showSaves('load', showPause) },
       { id: 'new', label: t('newGame'), run: () => showSkill(showPause) },
       { id: 'settings', label: t('settings'), run: () => openSettings(showPause) },
-      // an iPhone's browser has none
-      ...(root.requestFullscreen ? [{ id: 'fullscreen', label: t('fullscreen'), hint: touch.inUse ? '' : t('fullscreenHint', { key: isMac() ? 'Cmd+Enter' : 'Alt+Enter' }), run: () => { fillsScreen = !fullscreen.active; return fullscreen.toggle(); } }] : []),
+      // an iPhone's browser has none, and upright a phone does not use it
+      ...(root.requestFullscreen && (sideways.matches || !touch.inUse) ? [{ id: 'fullscreen', label: t('fullscreen'), hint: touch.inUse ? '' : t('fullscreenHint', { key: isMac() ? 'Cmd+Enter' : 'Alt+Enter' }), run: () => { fillsScreen = !fullscreen.active; return fullscreen.toggle(); } }] : []),
       { id: 'exit', label: t('exit'), hint: canSave ? t('exitHint') : '', run: leave },
     ], { foot: hints(['A', t('chooseHint'), 'accept'], ['B', t('playHint'), 'back']) }), {
       focus: focus ?? remembered.get('pause') ?? 'continue',
@@ -506,21 +506,26 @@ export async function mount(target, host) {
   const engineValues = () => Object.fromEntries(Object.entries(saved.values).filter(([key]) => key in QWASM_SPEC.config));
 
   const fullscreen = createFullscreenToggle(root);
-  /** By touch the game takes the whole screen, on its side; unless the player left it from the menu. */
+  /** By touch the game takes the whole screen while the phone is on its side, and only then. */
+  const sideways = matchMedia('(orientation: landscape)');
+  /** The player left it from the menu: it stays left. */
   let fillsScreen = true;
-  const onItsSide = () => {
-    // Only Android, and only in fullscreen or installed; elsewhere the player turns the phone.
-    if (touch.inUse) void globalThis.screen?.orientation?.lock?.('landscape').catch(() => {});
-  };
   const fillScreen = () => {
-    if (!touch.inUse || !fillsScreen) return;
-    if (fullscreen.active || !root.requestFullscreen) onItsSide();
-    else void fullscreen.toggle();
+    if (!touch.inUse || !root.requestFullscreen || leaving) return;
+    if (sideways.matches ? fillsScreen && !fullscreen.active : fullscreen.active) void fullscreen.toggle();
   };
+  // Turning the phone; and lifting a finger, for a browser that wants a gesture to allow it.
+  const onTurn = () => {
+    if (screen === 'game' || !sideways.matches) fillScreen();
+  };
+  const onLift = () => {
+    if (screen === 'game') fillScreen();
+  };
+  sideways.addEventListener('change', onTurn);
+  root.addEventListener('touchend', onLift);
   fullscreen.onChange((active) => {
-    if (active) onItsSide();
     // the phone's Back: the game stops, and goes on in fullscreen
-    else if (touch.inUse && !leaving && screen === 'game') onAction('menu');
+    if (!active && sideways.matches && touch.inUse && !leaving && screen === 'game') onAction('menu');
   });
   const wake = createWakeLock();
   const perf = createPerfCounter(root, { locale });
@@ -689,6 +694,8 @@ export async function mount(target, host) {
       endPress();
       closeSettings();
       touch.destroy();
+      sideways.removeEventListener('change', onTurn);
+      root.removeEventListener('touchend', onLift);
       await keepPlace();
       await play?.destroy().catch(() => {});
       play = null;
