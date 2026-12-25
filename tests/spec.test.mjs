@@ -50,6 +50,9 @@ test('the picture fits its box, and Quake', () => {
   assert.deepEqual(size(1920, 1080, 1, '4:3', 480), [1440, 1080, 640, 480]);
   assert.deepEqual(size(800, 800, 1, '16:9', 'auto'), [800, 450, 800, 450]);
   assert.deepEqual(size(400, 800, 2, 'window', 'auto'), [400, 320, 800, 640], 'held upright: 5:4, with bars');
+  const phone = (resolution) => Object.values(pictureSize({ width: 844, height: 390 }, 3, 'window', resolution, true));
+  assert.deepEqual(phone('auto'), [844, 390, 1040, 480], 'a phone draws fewer lines');
+  assert.deepEqual(phone(720), [844, 390, 1560, 720], 'unless told');
   for (const box of [[3840, 2160], [5120, 1440], [100, 100], [0, 0], [2560, 1080], [3000, 100]]) {
     for (const aspect of QWASM_SPEC.config.aspect.enum) {
       for (const resolution of QWASM_SPEC.config.resolution.enum) {

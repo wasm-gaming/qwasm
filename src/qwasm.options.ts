@@ -15,7 +15,7 @@ export type QwasmAsset =
   | (() => Uint8Array | ArrayBuffer | null | Promise<Uint8Array | ArrayBuffer | null>);
 
 export type QwasmAspect = 'window' | '16:9' | '4:3';
-/** Lines of the picture; `auto` follows the window up to 720, `native` as far as Quake goes. */
+/** Lines of the picture; `auto` follows the window up to 720 (480 on a phone or a tablet), `native` as far as Quake goes. */
 export type QwasmResolution = 'auto' | 240 | 480 | 720 | 1080 | 'native';
 
 export interface QwasmConfig {
