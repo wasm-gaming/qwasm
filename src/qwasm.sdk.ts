@@ -833,7 +833,7 @@ export class QwasmPlay extends EnginePlayBase<QwasmPayloads> {
   #layout(): { width: number; height: number } {
     const box = this.#box?.getBoundingClientRect() ?? { width: 0, height: 0 };
     const aspect = this.#ownsCanvas ? this.#config.aspect : 'window';
-    const picture = pictureSize(box, globalThis.devicePixelRatio || 1, aspect, this.#config.resolution);
+    const picture = pictureSize(box, globalThis.devicePixelRatio || 1, aspect, this.#config.resolution, matchMedia('(pointer: coarse)').matches);
     if (this.#canvas && this.#ownsCanvas) {
       this.#canvas.style.width = `${picture.cssWidth}px`;
       this.#canvas.style.height = `${picture.cssHeight}px`;

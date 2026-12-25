@@ -4,6 +4,8 @@ import type { QwasmAspect, QwasmResolution } from './qwasm.options.js';
 const LIMITS = { minWidth: 320, minHeight: 200, maxWidth: 2040, maxHeight: 1536 } as const;
 /** More costs the software renderer too much to be the default: 1080 lines take twice the time. */
 const AUTO_LINES = 720;
+/** The same on a phone or a tablet: a slower processor and a small screen. */
+const AUTO_LINES_TOUCH = 480;
 /** A window narrower than 5:4 (a phone held upright) gets bars instead of a slit. */
 const NARROWEST = 5 / 4;
 
@@ -22,6 +24,7 @@ export function pictureSize(
   pixelRatio: number,
   aspect: QwasmAspect,
   resolution: QwasmResolution,
+  touchScreen = false,
 ): QwasmPicture {
   const boxWidth = Math.max(1, box.width);
   const boxHeight = Math.max(1, box.height);
@@ -32,7 +35,7 @@ export function pictureSize(
   const cssHeight = Math.min(boxHeight, boxWidth / ratio);
 
   const device = cssHeight * pixelRatio;
-  const wanted = resolution === 'auto' ? Math.min(device, AUTO_LINES) : resolution === 'native' ? device : resolution;
+  const wanted = resolution === 'auto' ? Math.min(device, touchScreen ? AUTO_LINES_TOUCH : AUTO_LINES) : resolution === 'native' ? device : resolution;
   const lines = Math.max(
     Math.min(wanted, LIMITS.maxHeight, LIMITS.maxWidth / ratio),
     LIMITS.minHeight,
